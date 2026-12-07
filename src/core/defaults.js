@@ -32,7 +32,7 @@ export const defaultSettings = year => ({
   avoidSchool: false, stress: 0, sick: SICK_DEFAULT.slice(), hours: 7.5, courseBlocks: true,
   mentorLimit: null, tecLimit: null, examinerLimit: 1, allowPartial: true, preferZero: true, buffer: 0,
   shifts: {}                    // zulässige Dienste je Maßnahme, soweit sie von der Vorgabe abweichen (core/measures.js)
-  // settings.symbols (Bedeutung der Schichtsymbole) und settings.rules entstehen erst, wenn etwas festgelegt wird
+  // settings.symbols (Bedeutung der Schichtsymbole), settings.codes (Kürzel des Urlaubsplans) und settings.rules entstehen erst, wenn etwas festgelegt wird
 });
 export function emptyState(year = 2027) {
   const now = new Date().toISOString();

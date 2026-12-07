@@ -1,4 +1,4 @@
-import { EPS, PREP } from './constants.js';
+import { ABS_COURSE, EPS, PREP } from './constants.js';
 import { isCourse, measureOf, shiftsOf } from './measures.js';
 import { num, uid } from './util.js';
 import { validDate } from './dates.js';
@@ -33,11 +33,12 @@ export function courseAssess(st, ix, o) {
     if (!pd.length) mine.push({ cat: 'Kein benötigtes Modul', pk, d: a });
     if (win && pd.length && (pd[0] < win.earliest || pd[pd.length - 1] > win.latest)) mine.push({ cat: 'Reihenfolge im Ausbildungsweg', pk, d: a });
     for (const d of pd) {
-      if (ix.abs[i][d]) { mine.push({ cat: 'Abwesenheit', pk, d }); continue; }
+      const away = ix.abs[i][d];                                           // Abwesenheit „Lehrgang“ hindert die Teilnahme nicht – die Person ist dort schon nicht eingerechnet
+      if (away && away !== ABS_COURSE) { mine.push({ cat: 'Abwesenheit', pk, d }); continue; }
       const own = ix.evByDay[d].filter(e => e.pk === pk && e.type !== PREP);
       if (own.some(e => !movable(e))) { mine.push({ cat: 'Terminkollision', pk, d }); continue; }
       const k = assign(ix, i, d);
-      if (k < 0) { if (o.freePolicy === 'block') mine.push({ cat: 'Kein Dienst', pk, d }); continue; }
+      if (k < 0) { if (o.freePolicy === 'block' && !away) mine.push({ cat: 'Kein Dienst', pk, d }); continue; }
       cells.push(k * 1000 + d);
       for (const e of own) { const key = eventK(ix, e, d, k) * 1000 + d; credit.set(pk + '|' + key, (credit.get(pk + '|' + key) || 0) + num(e.trainee) + num(e.mentor) + num(e.tec) + num(e.examiner)); }
     }

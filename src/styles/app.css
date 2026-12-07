@@ -261,7 +261,7 @@ button.kpi{cursor:pointer} button.kpi:hover{border-color:var(--line-2);backgroun
 .t-x1{background:#0e8f9c} .t-x2{background:#a33fb5} .t-x3{background:#9a6a3c} .t-x4{background:#6f8a1c}
 .t-x5{background:#3d5a94} .t-x6{background:#d2478c} .t-x7{background:#2596c9} .t-x8{background:#5d6978}
 :root[data-theme=dark] .t-FitCheck{color:#fff}
-.a-Urlaub{background:var(--abs-u)} .a-Krank{background:var(--abs-k)} .a-Sonstiges{background:var(--abs-s)}
+.a-Urlaub{background:var(--abs-u)} .a-Krank{background:var(--abs-k)} .a-Sonstiges{background:var(--abs-s)} .a-Lehrgang{background:color-mix(in srgb,var(--t-bk) 60%,var(--surface))}
 .s-0{background:var(--s-frueh)} .s-1{background:var(--s-spaet)} .s-2{background:var(--s-nacht)}
 
 /* ---------- Personenkalender ---------- */
@@ -607,6 +607,7 @@ body.dragging,body.dragging *{cursor:grabbing!important;user-select:none!importa
 .k-f{background:var(--s-frueh)!important;color:#0b2545!important} .k-s{background:var(--s-spaet)!important;color:#fff!important} .k-n{background:var(--s-nacht)!important;color:#fff!important}
 .k-free{background:var(--surface-3)!important;color:var(--ink-2)!important;font-weight:500!important}
 .k-away{background:color-mix(in srgb,var(--warn) 34%,var(--surface))!important;color:var(--ink)!important}
+.k-course{background:color-mix(in srgb,var(--t-bk) 46%,var(--surface))!important;color:var(--ink)!important}
 .k-open{background:var(--surface)!important;color:var(--ink)!important;box-shadow:inset 0 0 0 1.5px var(--warn)}
 .rs-tbl td.hand{opacity:.5;font-weight:500}
 .rs-tbl td.ab{background-image:repeating-linear-gradient(135deg,transparent 0 3px,rgba(255,255,255,.35) 3px 5px)!important}

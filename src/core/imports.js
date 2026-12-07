@@ -23,7 +23,7 @@ export function checkPeople(objs, head) {
     rows.push(r);
   });
   if (!rows.length && !errors.length) errors.push('Keine Personenzeilen gefunden');
-  return { rows, errors, warnings, fields: head.filter(h => TEMPLATES.people.includes(h) || h === 'alias') };
+  return { rows, errors, warnings, fields: [...new Set(head.filter(h => TEMPLATES.people.includes(h) || h === 'alias'))] };
 }
 /** Übernimmt Stammdaten. mode 'replace' ersetzt die Liste, 'merge' aktualisiert nur gelieferte Spalten. */
 export function applyPeople(st, chk, mode) {

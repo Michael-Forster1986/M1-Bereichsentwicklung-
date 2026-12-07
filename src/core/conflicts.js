@@ -1,4 +1,4 @@
-import { EPS, PREP } from './constants.js';
+import { ABS_COURSE, EPS, PREP } from './constants.js';
 import { shiftIssue, shiftOk } from './measures.js';
 import { isLocked } from './people.js';
 import { assign, eventK } from './indexing.js';
@@ -13,6 +13,9 @@ export function findConflicts(st, ix) {
     if (isLocked(st.people[i])) add(hard, 'Person ausgeschlossen');
     if (!days.length) add(hard, 'Kein Arbeitstag im Zeitraum');
     for (const d of days) {
+      // Abwesenheit „Lehrgang“ (aus Schichtplan, Urlaubsplan oder von Hand): eine Lehrgangsteilnahme an diesem Tag ist genau das – kein Befund, und die Person
+      // zählt dort ohnehin nicht zur Kapazität. Jede andere Maßnahme kann an so einem Tag nicht stattfinden.
+      if (ix.abs[i][d] === ABS_COURSE) { if (!(e.courseId || e.courseKind)) add(hard, 'Im Lehrgang – nicht verfügbar'); continue; }
       const k0 = assign(ix, i, d);
       if (k0 < 0) { add(e.courseKind ? soft : hard, e.courseKind ? 'Dienstplananpassung (laut Plan frei)' : 'Kein Dienst / Frei'); continue; }
       if (ix.abs[i][d]) add(hard, 'Abwesenheit');

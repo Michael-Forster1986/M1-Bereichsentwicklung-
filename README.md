@@ -61,6 +61,8 @@ Umgebungen gibt die IT die Datei frei oder signiert sie mit dem Firmenzertifikat
 | Planer | Vergleich vieler Reihenfolgen, Vorher/Nachher-Vergleich, fixierte Termine bleiben stehen, Kapazitäts- oder Szenariomodus |
 | Dateien | Projektdatei `.m1cockpit` mit Speichern / Speichern unter, zuletzt geöffnet, Sicherungskopie `.bak` vor dem Überschreiben, Nachfrage bei ungespeicherten Änderungen, optionale Wiederherstellungskopie |
 | Importe | Urlaubsplan als Excel-Tabelle je Tag mit Kürzel-Zuordnung, Lehrgangstermine, Stammdaten (CSV, Excel), Dienstplan, feste Termine, Tageskapazität, Ferien – jeweils mit Prüfung und Vorschau; Dateien der bisherigen HTML-Fassung und der Vorgängerversion 3.x |
+| Excel in der gelieferten Form | „Excel-Datei wählen – wird erkannt“: Stammdaten (Berechtigungsmatrix mit Cluster), Schichtplan des Monats, Jahresurlaubsplan (.xlsx/.xlsm, ein Block je Team), Teilnehmerübersicht der Lehrgänge und K-Auswertung (Krankenquote → Krankenreserve je Monat) werden am Inhalt erkannt; alle Listen auch als Excel |
+| Lehrgang als Abwesenheit | Schichtsymbole und Urlaubsplan-Kürzel können „Lehrgang – nicht produktiv“ bedeuten: Die Person zählt an diesen Tagen nicht zur freien Kapazität |
 | Normalbetrieb | Das Programm startet leer; Personen, Dienstplan, Urlaubsplan und Lehrgänge werden einzeln eingespielt. Karte „Bereit für die echte Planung?“ |
 | Lehrgangsübersicht | Die Teilnehmerübersicht der Lehrgänge als Excel-Mappe einspielen (ein Blatt je Lehrgangsfamilie, Lehrgangszeile mit Beginn und Ende, darunter die Teilnehmer); Art und Zielmuster werden vorgeschlagen, Teilnehmer über Personalnummer oder Namen zugeordnet, Plätze anderer Bereiche mitgezählt; erneutes Einspielen aktualisiert |
 | Schichtplan | Die monatliche Excel-Tabelle des Schichtplans einspielen (Tage „01 Fr“, Symbole wie F1, S1, N2, Up); Symbole einer Bedeutung zuordnen; Monatsansicht „Dienstplan“ mit den Original-Symbolen; fehlende Personen anlegen |
@@ -109,6 +111,31 @@ Dateinamen oder in einem Filtertext der Tabelle; `parseDayMatrix` liest beides (
 Planung bedeutet, legt der Mensch fest (`settings.symbols`, Vorschlag: `defaultSymbolMap`); daraus entstehen Dienste und
 Abwesenheiten (`applyShiftPlan`, `deriveFromSymbols`). Die Symbole selbst bleiben je Person und Tag gespeichert
 (`symbols`, ein Zeichen je Tag) und werden in der Ansicht „Dienstplan“ und im Personenkalender so angezeigt.
+
+**Lehrgang:** Neben Dienst, dienstfrei, Urlaub, Krank und „Sonstige Abwesenheit“ gibt es die Bedeutung „Lehrgang“
+(Abwesenheitsart `Lehrgang`, `ABS_COURSE`). Wer im Lehrgang ist, ist nicht produktiv: Der Tag trägt keinen Dienst, die
+Person zählt nicht zur Kapazität (`assign` liefert −1, ein Termin dort kostet nichts), eine andere Maßnahme an so einem
+Tag ist ein Konflikt („Im Lehrgang – nicht verfügbar“), eine Lehrgangsteilnahme dagegen nicht. Dieselbe Art lässt sich
+im Urlaubsplan (Kürzel wie „LG“) und von Hand unter „Abwesenheiten“ führen.
+
+### Excel-Dateien in der gelieferten Form
+
+`src/core/detect.js` erkennt am Inhalt, was eine Arbeitsmappe enthält (`detectWorkbook`): Teilnehmerübersicht der
+Lehrgänge, K-Auswertung, Tabelle je Tag – dicht gefüllt ein Schichtplan, dünn gefüllt ein Urlaubsplan (`DENSE_PLAN`) –
+oder Stammdaten. Gelesen werden .xlsx und .xlsm ohne Bibliothek (`openXlsx`: Blätter einzeln, damit von der großen
+K-Auswertung nur das Blatt der Tagesquote entpackt wird; Makros bleiben ungelesen).
+
+- **Stammdaten:** Blatt „Berechtigungsmatrix“ mit Kopfzeile unter Titelzeilen; Spalten wie „Personalnummer“,
+  „Organisation“, „M-Bereich“, „A320 Family“, „Höchste Berechtigung“, „Cluster“ (`csv.js`). Führen zwei Spalten zum
+  selben Feld (Personalnummer und leere U-Nummer), zählt die erste gefüllte.
+- **Jahresurlaubsplan:** `parseDayMatrix` liest die Datumszeile und je Team einen Block („Name | PK | U-Anspruch“);
+  Überschriften, Summen- und Zählzeilen sind keine Personen. Personen werden über Nummer, Ziffernkern (`idCore`) oder
+  Namen zugeordnet. Im reinen Abwesenheitsplan heißt jeder Eintrag „nicht da“ (`defaultCodeMap` mit `absenceOnly`);
+  die Zuordnung der Kürzel wird gemerkt (`settings.codes`). Wo schon ein Schichtplan eingespielt ist, gilt der
+  Schichtplan (`shiftPlanDays`) – unabhängig von der Reihenfolge des Einspielens.
+- **K-Auswertung:** `src/core/sickrate.js` liest je Tag und Bereich Anwesenheits- und Krankenstunden (Blöcke
+  „Bereich | Anw. | K“) und schlägt daraus die Krankenreserve je Monat vor (`sickProposal`: letzte zwei Kalenderjahre,
+  jüngster Stand oder alle Jahre). Die Auswertung enthält keine Personen.
 
 ### Teilnehmerübersicht der Lehrgänge
 
@@ -238,13 +265,15 @@ das Planungsjahr aus dem Datum ableiten.
   Reihenfolgen und Einstellungen, Konflikte, Lehrgangssuche, Importe und Pseudonymisierung. Der Vergleich läuft im
   bisherigen Modus (Kurse tageweise, Vorgabe der Dienste, feste Reihenfolge); Lehrgänge als Blöcke, Urlaubsplan-Import,
   die Prüfung beim Ablegen, eigene Schritte, Dienstregeln, freie Reihenfolge, angepasste feste Schritte und die
-  Regeln der Planung sowie Module und Teilbeleger (tests/modules.test.js) haben eigene Tests.
+  Regeln der Planung sowie Module und Teilbeleger (tests/modules.test.js) haben eigene Tests – ebenso die Excel-Formen
+  (Stammdaten, Jahresurlaubsplan, K-Auswertung, Erkennung) und die Abwesenheit „Lehrgang“ (tests/excel-forms.test.js).
 - **Desktop-Programm:** `e2e/desktop.test.mjs` prüft Start, Abschottung, Speichern/Öffnen mit
   Sicherungskopie, Schließen mit ungespeicherten Änderungen, PDF/Excel/CSV/HTML-Ausgabe,
   Wiederherstellung, den Jahreswechsel, den leeren Start und den Übungsmodus, den Urlaubsplan-Import aus Excel,
   Lehrgangsvorschläge, das Ziehen im Jahresplan, Reihenfolge, eigene Schritte und Dienste in den Ausbildungswegen,
   die Dienstplan-Bearbeitung je Person, das Anpassen fester Schritte, die Regeln der Planung, die Übernahme eines
   geänderten Wegs in den Jahresplan, den Zoom im Jahresplan, Basic Knowledge mit Modulen und Teilbelegern,
+  den Schichtplan mit der Bedeutung „Lehrgang“, die Erkennung der Excel-Dateien (Stammdaten, Urlaubsplan .xlsm, K-Auswertung),
   das Fehlerprotokoll und die Suche nach einer neuen Version (gegen einen lokalen Server; der Kanal weist fremde
   Adressen ab) – wahlweise gegen das gepackte Programm (`M1_APP=<Pfad>`). Nicht automatisch geprüft ist die
   Installation einer Aktualisierung unter Windows selbst.

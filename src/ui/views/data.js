@@ -1,7 +1,7 @@
 import * as Core from '../../core/index.js';
-import { csvDownload, download, pickFile, templateDownload } from '../files.js';
+import { TABLE_FILES, csvDownload, download, isExcel, pickFile, readTables, templateDownload } from '../files.js';
 import { $, html, raw } from '../dom.js';
-import { DATA_CLASS, fmt, fmtS, nf, opts, pill } from '../format.js';
+import { DATA_CLASS, MON, MONL, fmt, fmtS, nf, opts, pill, sgn } from '../format.js';
 import { desktop, isDesktop } from '../../platform/desktop.js';
 import { updateCard } from '../update.js';
 import { practiceCard } from '../practice.js';
@@ -11,6 +11,8 @@ import { closeModal, confirmDlg, openModal, toast } from '../dialogs.js';
 import { ACT, CHG, VIEWS } from '../registry.js';
 import { go, render } from '../shell.js';
 import { yearsCard } from './years.js';
+import { openShiftPlan } from './roster.js';
+import { openCourseFile } from './courses.js';
 
 // ---------- Daten & Datenschutz -------------------------------------------------------
 const IMP = { from: '', to: '', gaps: false, complete: false };
@@ -29,69 +31,140 @@ export function importPreview({ title, file, facts, chk, apply, extra }) {
 }
 /** Liest eine Tabelle aus CSV oder Excel. Bei Excel zählt das Blatt, dessen Kopfzeile zu headTest passt – sonst das größte. */
 export async function readRows(file, headTest) {
-  if (/\.xlsx$/i.test(file.name)) {
-    const sheets = (await Core.readXlsx(file)).filter(x => x.rows.some(r => r.some(Boolean)));
-    if (!sheets.length) throw new Error('Die Excel-Datei enthält keine Daten');
-    let pick = null, at = 0;
-    if (headTest) for (const sh of sheets) { const i = sh.rows.findIndex((r, j) => j < 30 && headTest(r)); if (i >= 0) { pick = sh; at = i; break; } }
-    if (!pick) pick = sheets.slice().sort((a, b) => b.rows.length - a.rows.length)[0];
-    return { rows: pick.rows.slice(at).filter(r => r.some(Boolean)), note: 'Excel-Blatt „' + pick.name + '“' };
-  }
-  if (file.size > 30e6) throw new Error('Datei zu groß (max. 30 MB)');
-  return { rows: Core.parseCSV(await file.text()), note: 'CSV' };
+  const sheets = await readTables(file);
+  if (!isExcel(file)) return { rows: sheets[0].rows, note: 'CSV' };
+  let pick = null, at = 0;
+  if (headTest) for (const sh of sheets) { const i = sh.rows.findIndex((r, j) => j < 30 && headTest(r)); if (i >= 0) { pick = sh; at = i; break; } }
+  if (!pick) pick = sheets.slice().sort((a, b) => b.rows.length - a.rows.length)[0];
+  return { rows: pick.rows.slice(at).filter(r => r.some(Boolean)), note: 'Excel-Blatt „' + pick.name + '“' };
 }
+/** Kopfzeilen-Test: die Zeile nennt alle diese Felder (auch unter ihren deutschen Spaltennamen). */
+const headHas = (...fields) => r => fields.every(f => r.some(c => Core.HEAD[Core.normHead(c)] === f));
 
 // ---------- Urlaubsplan als Tabelle je Tag (Excel) -----------------------------------------
-// Eine Zeile je Person, eine Spalte je Tag, Kürzel in den Zellen. Was ein Kürzel bedeutet, wird hier zugeordnet.
+// Eine Zeile je Person, eine Spalte je Tag, Kürzel in den Zellen. Was ein Kürzel bedeutet, wird hier zugeordnet und gemerkt.
+// Der Jahresurlaubsplan kommt als Arbeitsmappe mit Makros (.xlsm): je Team ein Block, darunter Zählzeilen.
 let MX = null;
-const MX_LABEL = { Urlaub: 'Urlaub', Krank: 'Krank', Sonstiges: 'Sonstige Abwesenheit', 'Früh': 'Dienst: Früh', 'Spät': 'Dienst: Spät', Nacht: 'Dienst: Nacht', Frei: 'Dienstfrei', '': 'nicht übernehmen' };
+const MX_LABEL = { Urlaub: 'Urlaub', Krank: 'Krank', Lehrgang: 'Lehrgang – nicht produktiv', Sonstiges: 'Sonstige Abwesenheit', 'Früh': 'Dienst: Früh', 'Spät': 'Dienst: Spät', Nacht: 'Dienst: Nacht', Frei: 'Dienstfrei', '': 'nicht übernehmen' };
+const DUTIES = ['Früh', 'Spät', 'Nacht', 'Frei'];
+const mxKnown = () => Core.normCodeMap(S.settings.codes);
+/** Vorschlag für die Kürzel des gewählten Blatts: gemerkte Zuordnung, sonst übliche Kürzel. */
+const mxDefault = () => { const m = MX.tables[MX.idx].m; return Core.defaultCodeMap([...m.codes.keys()], MX.roster, m.density < Core.DENSE_PLAN, mxKnown(), S.settings.symbols); };
 const mxSummary = () => {
-  const m = MX.tables[MX.idx].m, rows = Core.matrixAbsences(m, MX.map), days = rows.reduce((n, r) => n + Math.round((Date.parse(r.end) - Date.parse(r.start)) / 864e5) + 1, 0);
-  const duty = [...m.codes].filter(([c]) => ['Früh', 'Spät', 'Nacht', 'Frei'].includes(MX.map[c])).reduce((n, x) => n + x[1], 0);
-  return nf(rows.length) + ' Abwesenheiten mit ' + nf(days) + ' Tagen für ' + nf(new Set(rows.map(r => r.pk)).size) + ' Personen' + (duty ? ' · ' + nf(duty) + ' Diensttage für den Dienstplan' : '');
+  const m = MX.tables[MX.idx].m, rows = Core.matrixAbsences(m, MX.map, Core.shiftPlanDays(S, m)), len = r => Math.round((Date.parse(r.end) - Date.parse(r.start)) / 864e5) + 1, days = rows.reduce((n, r) => n + len(r), 0);
+  const duty = [...m.codes].filter(([c]) => DUTIES.includes(MX.map[c])).reduce((n, x) => n + x[1], 0), course = rows.filter(r => r.type === 'Lehrgang').reduce((n, r) => n + len(r), 0);
+  return nf(rows.length) + ' Abwesenheiten mit ' + nf(days) + ' Tagen für ' + nf(new Set(rows.map(r => r.pk)).size) + ' Personen' + (course ? ' (davon ' + nf(course) + (course === 1 ? ' Tag' : ' Tage') + ' im Lehrgang – nicht produktiv)' : '') + (duty ? ' · ' + nf(duty) + ' Diensttage für den Dienstplan' : '');
 };
 function matrixDialog() {
-  const t = MX.tables[MX.idx], m = t.m, bad = m.errors.length > 0, codes = [...m.codes].sort((a, b) => b[1] - a[1]);
+  const t = MX.tables[MX.idx], m = t.m, bad = m.errors.length > 0, codes = [...m.codes].sort((a, b) => b[1] - a[1]), known = mxKnown(), sparse = m.density < Core.DENSE_PLAN;
+  // Schreibweisen eines Kürzels, wie sie in der Tabelle stehen (U und u zählen zusammen)
+  const spell = c => [...m.symbols].filter(([x]) => x.toUpperCase() === c).sort((a, b) => b[1] - a[1]).map(x => x[0]);
+  // Tage, die schon ein Schichtplan belegt: dort gilt der Schichtplan
+  const held = bad ? new Map() : Core.shiftPlanDays(S, m), heldMonths = [...new Set([...held.values()].flatMap(x => [...x].map(d => +d.slice(5, 7))))].sort((a, b) => a - b).map(k => MONL[k - 1]);
+  let heldCells = 0; for (const [pk, codes] of bad ? [] : m.cells) { const h = held.get(pk); if (h) m.dates.forEach((d, i) => { if (codes[i] && h.has(d)) heldCells++; }); }
   openModal({ title: 'Urlaubsplan prüfen', wide: true, body: html`
     <div class="cmp" style="grid-template-columns:1fr 1.6fr"><div class="h">Datei</div><div class="h">${MX.file}</div>
       <div>Tabellenblatt</div><div class="n">${MX.tables.length > 1 ? html`<select data-chg="m:sheet">${opts(MX.tables.map((x, i) => [i, x.name + (x.m.errors.length ? ' – nicht lesbar' : ' · ' + x.m.persons + ' Personen')]), MX.idx)}</select>` : t.name}</div>
-      ${bad ? '' : html`<div>Aufbau</div><div class="n">${m.layout}</div>
+      ${bad ? '' : html`<div>Aufbau</div><div class="n">${m.layout}${sparse ? ' · reiner Abwesenheitsplan' : ''}</div>
       <div>Zeitraum</div><div class="n">${fmt(m.range.start)} – ${fmt(m.range.end)} · ${nf(m.dates.length)} Tage</div>
       <div>Personen erkannt</div><div class="n">${nf(m.persons)} von ${nf(S.people.length)}</div>`}</div>
     ${bad ? html`<div class="note crit"><b>Nicht übernehmbar:</b>${m.errors.map(e => html`<div>${e}</div>`)}<div style="margin-top:6px">Erwartet wird eine Tabelle mit einer Zeile je Person (Personalnummer oder Name vorn) und einer Spalte je Tag.</div></div>` : html`
     <h3 style="margin:14px 0 4px;font-size:14px">Was bedeuten die Kürzel?</h3>
-    <p class="small ink2" style="margin-bottom:8px">Gefunden wurden ${nf(codes.length)} verschiedene Einträge. Der Vorschlag erkennt übliche Kürzel – bitte prüfen und anpassen. „Nicht übernehmen“ lässt die Zelle unbeachtet.</p>
-    <div class="tblwrap" style="max-height:260px"><table class="tbl"><thead><tr><th>Kürzel in der Tabelle</th><th class="n">Tage</th><th>Bedeutung</th></tr></thead><tbody>
-      ${codes.map(([c, n]) => html`<tr><td><b>${c}</b></td><td class="n">${nf(n)}</td><td><select data-chg="m:map" data-c="${c}">${opts(Core.MATRIX_TARGETS.filter(x => MX.roster || !['Früh', 'Spät', 'Nacht', 'Frei'].includes(x)).map(x => [x, MX_LABEL[x]]), MX.map[c] || '')}</select></td></tr>`)}</tbody></table></div>
+    <p class="small ink2" style="margin-bottom:8px">Gefunden wurden ${nf(codes.length)} verschiedene Einträge. Der Vorschlag erkennt übliche Kürzel – bitte prüfen und anpassen; die Zuordnung wird gemerkt und beim nächsten Einspielen wieder vorgeschlagen. „Nicht übernehmen“ lässt die Zelle unbeachtet.${sparse ? ' Die Tabelle ist nur an wenigen Tagen gefüllt: Jeder Eintrag heißt hier „nicht da“ – unbekannte Kürzel sind deshalb als „Sonstige Abwesenheit“ vorgeschlagen.' : ''}</p>
+    <div class="tblwrap" style="max-height:260px;flex-shrink:0"><table class="tbl" id="mxCodes"><thead><tr><th>Kürzel in der Tabelle</th><th class="n">Tage</th><th>Bedeutung</th><th></th></tr></thead><tbody>
+      ${codes.map(([c, n]) => { const v = spell(c); return html`<tr><td><b>${v[0] || c}</b>${v.length > 1 ? html` <span class="muted xs">auch ${v.slice(1).join(', ')}</span>` : ''}</td><td class="n">${nf(n)}</td>
+        <td><select data-chg="m:map" data-c="${c}" aria-label="Bedeutung von ${c}">${opts(Core.MATRIX_TARGETS.filter(x => MX.roster || !DUTIES.includes(x)).map(x => [x, MX_LABEL[x]]), MX.map[c] || '')}</select></td>
+        <td class="small muted">${Object.prototype.hasOwnProperty.call(known, c) ? 'gemerkt' : MX.map[c] ? 'Vorschlag' : ''}</td></tr>`; })}</tbody></table></div>
     <label class="c" style="margin-top:10px"><input type="checkbox" data-chg="m:roster" ${MX.roster ? raw('checked') : ''}> Die Tabelle enthält auch die Dienste (F, S, N …) – Dienstplan für diese Tage mit übernehmen</label>
     <div class="note good" style="margin-top:10px">Ergebnis: <b id="mxSum">${mxSummary()}</b></div>
+    ${held.size ? html`<div class="note" id="mxHeld">Für ${nf(held.size)} ${held.size === 1 ? 'Person' : 'Personen'} der Tabelle ist schon ein Schichtplan eingespielt (${heldMonths.join(', ')}). <b>An diesen Tagen gilt der Schichtplan</b> – seine Dienste, Urlaube und Lehrgänge bleiben stehen${heldCells ? html`; ${nf(heldCells)} ${heldCells === 1 ? 'Eintrag' : 'Einträge'} des Urlaubsplans an diesen Tagen ${heldCells === 1 ? 'wird' : 'werden'} nicht übernommen` : ''}.</div>` : ''}
     ${m.warnings.length ? html`<div class="note warn">${m.warnings.slice(0, 8).map(w => html`<div>${w}</div>`)}</div>` : ''}
-    <p class="small ink2" style="margin-top:8px">Für die Personen der Tabelle ersetzen die Einträge im Zeitraum ${fmtS(m.range.start)} – ${fmt(m.range.end)} alle bisherigen Abwesenheiten, auch die simulierten. Wer nicht in der Tabelle steht, bleibt unverändert. Es wird nichts übertragen – die Datei bleibt ${isDesktop ? 'auf diesem Rechner' : 'in diesem Browserfenster'}.</p>`}`,
+    <p class="small ink2" style="margin-top:8px">Für die Personen der Tabelle ersetzen die Einträge im Zeitraum ${fmtS(m.range.start)} – ${fmt(m.range.end)} alle bisherigen Abwesenheiten, auch die simulierten${held.size ? ' – außer an Tagen mit Schichtplan' : ''}. Wer nicht in der Tabelle steht, bleibt unverändert. „Lehrgang“ heißt: Die Person ist an diesen Tagen nicht produktiv und zählt nicht zur freien Kapazität. Es wird nichts übertragen – die Datei bleibt ${isDesktop ? 'auf diesem Rechner' : 'in diesem Browserfenster'}.</p>`}`,
     footer: html`<button class="btn" data-act="modal-close">Abbrechen</button><button class="btn primary" data-act="m:ok" ${bad ? raw('disabled') : ''}>Urlaubsplan übernehmen</button>`,
     handlers: {
-      sheet: el => { MX.idx = +el.value; MX.map = Core.defaultCodeMap([...MX.tables[MX.idx].m.codes.keys()], MX.roster); matrixDialog(); },
-      roster: el => { MX.roster = el.checked; const fresh = Core.defaultCodeMap([...m.codes.keys()], MX.roster); for (const c of Object.keys(fresh)) if (!MX.map[c] || !MX.roster) MX.map[c] = !MX.roster && ['Früh', 'Spät', 'Nacht', 'Frei'].includes(MX.map[c]) ? '' : MX.map[c] || fresh[c]; matrixDialog(); },
-      map: el => { MX.map[el.dataset.c] = el.value; const out = $('#mxSum'); if (out) out.textContent = mxSummary(); },
+      sheet: el => { MX.idx = +el.value; MX.map = mxDefault(); matrixDialog(); },
+      roster: el => { MX.roster = el.checked; const fresh = mxDefault(); for (const c of Object.keys(fresh)) if (!MX.map[c] || !MX.roster) MX.map[c] = !MX.roster && DUTIES.includes(MX.map[c]) ? '' : MX.map[c] || fresh[c]; matrixDialog(); },
+      map: el => { MX.map[el.dataset.c] = el.value; el.closest('tr').lastElementChild.textContent = ''; const out = $('#mxSum'); if (out) out.textContent = mxSummary(); },
       ok: () => {
         let info; const name = MX.file, map = MX.map;
         closeModal();
         commit('', () => { info = Core.applyDayMatrix(S, m, map); S.realImports.push({ kind: 'absences', start: m.range.start, end: m.range.end, file: name, at: new Date().toISOString() }); if (info.rosterDays) S.realImports.push({ kind: 'roster', start: m.range.start, end: m.range.end, file: name, at: new Date().toISOString() }); });
         MX = null;
-        toast('Urlaubsplan übernommen: ' + nf(info.absences) + ' Abwesenheiten mit ' + nf(info.days) + ' Tagen' + (info.rosterDays ? ' · ' + nf(info.rosterDays) + ' Diensttage' : '') + ' · ' + nf(HARD) + ' Termine mit Konflikt' + (HARD ? ' – siehe Bericht' : ''), '', HARD ? { label: 'Zum Bericht', run: () => go('report') } : null);
+        toast('Urlaubsplan übernommen: ' + nf(info.absences) + ' Abwesenheiten mit ' + nf(info.days) + ' Tagen' + (info.rosterDays ? ' · ' + nf(info.rosterDays) + ' Diensttage' : '') + (info.shiftDays ? ' · ' + nf(info.shiftDays) + (info.shiftDays === 1 ? ' Eintrag' : ' Einträge') + ' an Schichtplan-Tagen nicht übernommen' : '') + ' · ' + nf(HARD) + ' Termine mit Konflikt' + (HARD ? ' – siehe Bericht' : ''), '', HARD ? { label: 'Zum Bericht', run: () => go('report') } : null);
       } } });
+}
+/** Öffnet die Prüfung eines Urlaubsplans. sheets: schon gelesene Blätter der Datei (sonst wird sie hier gelesen). */
+async function openVacationPlan(file, sheets = null) {
+  if (!S.people.length) return toast('Zuerst Stammdaten laden', 'crit');
+  const tables = (sheets || await readTables(file)).map(x => ({ name: x.name, rows: x.rows }));
+  if (!tables.length) throw new Error('Die Datei enthält keine Daten');
+  for (const t of tables) t.m = Core.parseDayMatrix(S, t.rows, { fileName: file.name });
+  const score = t => t.m.errors.length ? 0 : t.m.persons * t.m.dates.length;
+  let idx = 0; tables.forEach((t, i) => { if (score(t) > score(tables[idx])) idx = i; });
+  MX = { file: file.name, tables, idx, roster: false, map: {} };
+  MX.map = mxDefault();
+  matrixDialog();
 }
 ACT['imp-matrix'] = async () => {
   if (!S.people.length) return toast('Zuerst Stammdaten laden', 'crit');
-  const file = await pickFile('.xlsx,.csv,.txt'); if (!file) return;
-  let tables;
-  if (/\.xlsx$/i.test(file.name)) tables = (await Core.readXlsx(file)).filter(x => x.rows.some(r => r.some(Boolean))).map(x => ({ name: x.name, rows: x.rows }));
-  else { if (file.size > 30e6) throw new Error('Datei zu groß (max. 30 MB)'); tables = [{ name: 'CSV', rows: Core.parseCSV(await file.text()) }]; }
-  if (!tables.length) throw new Error('Die Datei enthält keine Daten');
-  for (const t of tables) t.m = Core.parseDayMatrix(S, t.rows);
-  const score = t => t.m.errors.length ? 0 : t.m.persons * t.m.dates.length;
-  let idx = 0; tables.forEach((t, i) => { if (score(t) > score(tables[idx])) idx = i; });
-  MX = { file: file.name, tables, idx, roster: false, map: Core.defaultCodeMap([...tables[idx].m.codes.keys()], false) };
-  matrixDialog();
+  const file = await pickFile(TABLE_FILES); if (file) await openVacationPlan(file);
+};
+
+// ---------- Krankenquote aus der K-Auswertung ---------------------------------------------
+// Die Auswertung führt je Tag und Bereich Anwesenheits- und Krankenstunden. Daraus wird die Krankenreserve je Monat.
+let SK = null;
+const pct = v => nf(v, 2) + ' %';
+function sickDialog() {
+  const r = SK.res, bad = r.errors.length > 0, cur = S.settings.sick, prop = bad ? [] : Core.sickProposal(r.units[SK.unit], SK.basis);
+  const label = k => MON[+k.slice(5) - 1] + ' ' + k.slice(0, 4), next = prop.map((p, i) => p.value == null ? cur[i] : p.value), mean = a => a.reduce((s, v) => s + Number(v), 0) / 12;
+  openModal({ title: 'Krankenquote prüfen', wide: true, body: html`
+    <div class="cmp" style="grid-template-columns:1fr 1.6fr"><div class="h">Datei</div><div class="h">${SK.file}</div>
+      ${bad ? '' : html`<div>Tabellenblatt</div><div class="n">${r.sheet}</div>
+      <div>Daten vorhanden</div><div class="n">${fmt(r.range.start)} – ${fmt(r.range.end)}</div>
+      <div>Bereich</div><div class="n"><select data-chg="m:unit" id="skUnit" aria-label="Bereich">${opts(r.units.map((u, i) => [i, u.name]), SK.unit)}</select></div>
+      <div>Grundlage</div><div class="n"><select data-chg="m:basis" id="skBasis" aria-label="Grundlage">${opts([['recent', 'die letzten zwei Kalenderjahre (' + Core.sickYears(r.units[SK.unit]).join('–') + ')'], ['latest', 'je Monat der jüngste Stand'], ['all', 'alle Jahre der Datei zusammen']], SK.basis)}</select></div>`}</div>
+    ${bad ? html`<div class="note crit"><b>Nicht übernehmbar:</b>${r.errors.map(e => html`<div>${e}</div>`)}</div>` : html`
+    <p class="small ink2" style="margin:10px 0 8px">Die Krankenquote ist der Anteil der Krankenstunden an den Anwesenheitsstunden des Bereichs. Übernommen wird sie als Krankenreserve je Monat – der Erwartungswert, der vorsorglich von der Kapazität abgezogen wird. Die Auswertung enthält keine Personen, nur Summen je Bereich.</p>
+    <div class="tblwrap" style="flex-shrink:0"><table class="tbl" id="skTbl"><thead><tr><th>Monat</th><th class="n">bisher</th><th class="n">neu</th><th class="n">Änderung</th><th>Grundlage</th></tr></thead><tbody>
+      ${prop.map((p, i) => html`<tr><td>${MONL[i]}</td><td class="n">${pct(cur[i])}</td><td class="n"><b>${p.value == null ? '–' : pct(p.value)}</b></td><td class="n">${p.value == null ? '' : sgn(p.value - cur[i], 2)}</td>
+        <td class="small muted">${p.value == null ? 'keine Daten – der bisherige Wert bleibt' : p.from.map(label).join(', ') + ' · ' + nf(p.days) + ' Tage'}</td></tr>`)}</tbody></table></div>
+    <div class="note good" style="margin-top:10px">Mittel über das Jahr: bisher <b>${pct(mean(cur))}</b> · neu <b id="skMean">${pct(mean(next))}</b></div>
+    <p class="small ink2" style="margin-top:8px">Die Werte lassen sich danach unter „Kapazität“ einzeln ändern. Es wird nichts übertragen – die Datei bleibt ${isDesktop ? 'auf diesem Rechner' : 'in diesem Browserfenster'}.</p>`}`,
+    footer: html`<button class="btn" data-act="modal-close">Abbrechen</button><button class="btn primary" data-act="m:ok" ${bad ? raw('disabled') : ''}>Krankenreserve übernehmen</button>`,
+    handlers: {
+      unit: el => { SK.unit = +el.value; sickDialog(); },
+      basis: el => { SK.basis = el.value; sickDialog(); },
+      ok: () => { const name = r.units[SK.unit].name; closeModal(); SK = null; commit('Krankenreserve je Monat übernommen (' + name + ') – Anzeige aktualisiert', () => { S.settings.sick = next.map(Number); }); }
+    } });
+}
+/** Öffnet die Prüfung der K-Auswertung. Von der großen Arbeitsmappe wird nur das Blatt mit der Tagesquote gelesen. */
+async function openSickReport(file, sheets = null) {
+  if (!sheets) {
+    if (!isExcel(file)) throw new Error('Die K-Auswertung wird als Excel-Datei erwartet (.xlsx)');
+    const wb = await Core.openXlsx(file);
+    sheets = await wb.read(wb.names.some(Core.isSickSheetName) ? Core.isSickSheetName : null);
+  }
+  const res = Core.parseSickReport(sheets), unit = Math.max(0, res.units.findIndex(u => /MM1/i.test(u.name)));
+  SK = { file: file.name, res, unit, basis: 'recent' };
+  sickDialog();
+}
+ACT['imp-sick'] = async () => { const file = await pickFile('.xlsx,.xlsm'); if (file) await openSickReport(file); };
+
+// ---------- Excel-Datei wählen – das Programm erkennt, was sie enthält --------------------------
+ACT['imp-auto'] = async () => {
+  const file = await pickFile(TABLE_FILES); if (!file) return;
+  if (!isExcel(file)) return toast('Die Erkennung gilt für Excel-Dateien – eine CSV-Liste laden Sie über die Karte ihres Datenbereichs', 'crit');
+  const wb = await Core.openXlsx(file);
+  if (Core.workbookKindByNames(wb.names) === 'sick') return openSickReport(file, await wb.read(Core.isSickSheetName));
+  const sheets = (await wb.read()).filter(x => x.rows.some(r => r.some(Boolean)));
+  if (!sheets.length) throw new Error('Die Excel-Datei enthält keine Daten');
+  const kind = Core.detectWorkbook(S, sheets, file.name);
+  if (kind === 'courses') return openCourseFile(file, sheets);
+  if (kind === 'sick') return openSickReport(file, sheets);
+  if (kind === 'shiftplan') return openShiftPlan(file, sheets);
+  if (kind === 'vacation') return openVacationPlan(file, sheets);
+  if (kind === 'people') return openPeople(file, sheets);
+  toast('Die Datei wurde nicht erkannt. Bitte über die Karte des passenden Datenbereichs laden – dort steht, welche Form erwartet wird.', 'crit');
 };
 
 // ---------- Echtbetrieb ----------------------------------------------------------------------
@@ -126,14 +199,15 @@ ACT['go-live'] = () => {
       toast('Entfernt: ' + [[done.absences, 'Abwesenheiten'], [done.scenario, 'Szenariotermine'], [done.courses, 'Szenario-Lehrgänge'], [done.auto, 'berechnete Termine'], [done.roster, 'Dienstpläne']].filter(x => x[0]).map(x => nf(x[0]) + ' ' + x[1]).join(', ') + '. Personen und Cluster sind unverändert.');
     } } });
 };
-export async function readTable(file) {
-  if (/\.xlsx$/i.test(file.name)) { const t = Core.xlsxPeopleTable(await Core.readXlsx(file)); return { rows: t.rows, note: 'Excel-Blatt „' + t.sheet + '“' }; }
-  if (file.size > 30e6) throw new Error('Datei zu groß (max. 30 MB)');
-  return { rows: Core.parseCSV(await file.text()), note: 'CSV' };
+export async function readTable(file, sheets = null) {
+  sheets = sheets || await readTables(file);
+  if (isExcel(file)) { const t = Core.xlsxPeopleTable(sheets); return { rows: t.rows, note: 'Excel-Blatt „' + t.sheet + '“' }; }
+  return { rows: sheets[0].rows, note: 'CSV' };
 }
-ACT['imp-people'] = async () => {
-  const file = await pickFile('.csv,.txt,.xlsx'); if (!file) return;
-  const { rows, note } = await readTable(file), { head, rows: objs } = Core.rowsToObjects(rows), chk = Core.checkPeople(objs, head);
+ACT['imp-people'] = async () => { const file = await pickFile(TABLE_FILES); if (file) await openPeople(file); };
+/** Öffnet die Prüfung der Stammdaten. sheets: schon gelesene Blätter der Datei (sonst wird sie hier gelesen). */
+async function openPeople(file, sheets = null) {
+  const { rows, note } = await readTable(file, sheets), { head, rows: objs } = Core.rowsToObjects(rows), chk = Core.checkPeople(objs, head);
   const fresh = S.meta.dataClass === 'demo' || !S.people.length, known = new Set(S.people.map(p => p.pk)), inFile = new Set(chk.rows.map(r => String(r.pk).trim()));
   const nNew = [...inFile].filter(pk => !known.has(pk)).length, nGone = [...known].filter(pk => !inFile.has(pk)).length;
   importPreview({ title: 'Stammdaten prüfen', file: file.name, chk, facts: [['Format', note], ['Personen in der Datei', nf(chk.rows.length)], ['Erkannte Spalten', (chk.fields || []).join(', ') || '–'], ['Neu / bereits vorhanden', nf(nNew) + ' / ' + nf(chk.rows.length - nNew)]],
@@ -149,10 +223,11 @@ ACT['imp-people'] = async () => {
       });
       toast(nf(info.added) + ' Personen neu, ' + nf(info.updated) + ' aktualisiert' + (info.removed ? ', ' + nf(info.removed) + ' entfernt' : '') + (info.reclustered ? ' · ' + nf(info.reclustered) + ' Cluster geändert' : '') + (info.skippedLocked ? ' · ' + nf(info.skippedLocked) + ' gesperrte unverändert' : ''));
     } });
-};
+}
 ACT['imp-roster'] = async () => {
   if (!S.people.length) return toast('Zuerst Stammdaten laden', 'crit');
-  const file = await pickFile('.csv,.txt'); if (!file) return;
+  const file = await pickFile(TABLE_FILES); if (!file) return;
+  if (isExcel(file)) return openShiftPlan(file);                       // der Schichtplan als Excel-Tabelle hat seine eigene Prüfung
   const sc = impScope(), chk = Core.checkRoster(S, Core.parseCSV(await file.text()), sc, IMP.gaps);
   importPreview({ title: 'Dienstplan prüfen', file: file.name, chk, facts: [['Format', chk.format || '–'], ['Zeitraum', fmt(sc.start) + ' – ' + fmt(sc.end)], ['Personen in der Datei', nf(chk.persons || 0) + ' von ' + nf(S.people.length)], ['Personentage', nf(chk.cells || 0) + ' von ' + nf(chk.expected || 0)]],
     extra: html`<p class="small ink2">Im gewählten Zeitraum ersetzt die Datei den bisherigen Dienstplan vollständig; außerhalb bleibt er erhalten. Termine bleiben stehen und werden sofort auf Konflikte geprüft.</p>`,
@@ -162,29 +237,29 @@ ACT['imp-roster'] = async () => {
 ACT['imp-absences'] = async () => {
   if (!S.people.length) return toast('Zuerst Stammdaten laden', 'crit');
   if (!IMP.complete) return toast('Bitte zuerst bestätigen, dass die Datei alle Abwesenheiten im Zeitraum enthält', 'crit');
-  const file = await pickFile('.csv,.txt'); if (!file) return;
-  const sc = impScope(), { head, rows } = Core.rowsToObjects(Core.parseCSV(await file.text())), chk = Core.checkAbsences(S, rows, head, sc);
+  const file = await pickFile(TABLE_FILES); if (!file) return;
+  const sc = impScope(), { head, rows } = Core.rowsToObjects((await readRows(file, headHas('pk', 'start'))).rows), chk = Core.checkAbsences(S, rows, head, sc);
   importPreview({ title: 'Abwesenheiten prüfen', file: file.name, chk, facts: [['Zeitraum', fmt(sc.start) + ' – ' + fmt(sc.end)], ['Abwesenheiten in der Datei', nf(chk.rows.length)], ['Betroffene Personen', nf(new Set(chk.rows.map(r => r.pk)).size)]],
     extra: html`<p class="small ink2">Im gewählten Zeitraum ersetzt die Datei alle bisherigen Abwesenheiten; kein Eintrag bedeutet keine Abwesenheit. Zeiträume, die über die Grenzen hinausreichen, werden abgeschnitten.</p>`,
     apply: () => { commit('', () => { Core.applyAbsences(S, chk); if (fullYear(sc)) S.meta.simulated.absences = false; S.realImports.push({ kind: 'absences', start: sc.start, end: sc.end, file: file.name, at: new Date().toISOString() }); });
       toast('Abwesenheiten übernommen · ' + nf(HARD) + ' Termine mit Konflikt' + (HARD ? ' – siehe Bericht' : '')); } });
 };
 ACT['imp-capacity'] = async () => {
-  const file = await pickFile('.csv,.txt'); if (!file) return;
-  const { head, rows } = Core.rowsToObjects(Core.parseCSV(await file.text())), chk = Core.checkCapacity(rows, head, S.meta.year);
+  const file = await pickFile(TABLE_FILES); if (!file) return;
+  const { head, rows } = Core.rowsToObjects((await readRows(file, headHas('date', 'net'))).rows), chk = Core.checkCapacity(rows, head, S.meta.year);
   importPreview({ title: 'Tageskapazität prüfen', file: file.name, chk, facts: [['Tageswerte', nf(chk.rows.length)]], extra: html`<p class="small ink2">Importierte Tageswerte ersetzen die bisherigen und haben Vorrang vor der Ableitung aus dem Dienstplan. „net“ ist die Ausgangskapazität vor Krankenreserve und Maßnahmen.</p>`,
     apply: () => { commit(nf(chk.rows.length) + ' Tageswerte übernommen', () => { S.capacity = chk.rows; }); } });
 };
 ACT['imp-events'] = async () => {
   if (!S.people.length) return toast('Zuerst Stammdaten laden', 'crit');
-  const file = await pickFile('.csv,.txt'); if (!file) return;
-  const { head, rows } = Core.rowsToObjects(Core.parseCSV(await file.text())), chk = Core.checkEvents(S, rows, head);
+  const file = await pickFile(TABLE_FILES); if (!file) return;
+  const { head, rows } = Core.rowsToObjects((await readRows(file, headHas('pk', 'type', 'start'))).rows), chk = Core.checkEvents(S, rows, head);
   importPreview({ title: 'Feste Termine prüfen', file: file.name, chk, facts: [['Termine in der Datei', nf(chk.rows.length)]], extra: html`<p class="small ink2">Die Termine werden als fixierte Termine ergänzt (z. B. gebuchte Kurse). Vorhandene Termine bleiben unverändert.</p>`,
     apply: () => { commit(nf(chk.rows.length) + ' feste Termine ergänzt', () => { S.events.push(...chk.rows); }); } });
 };
 ACT['imp-school'] = async () => {
-  const file = await pickFile('.csv,.txt'); if (!file) return;
-  const { rows } = Core.rowsToObjects(Core.parseCSV(await file.text())), out = [], errors = [];
+  const file = await pickFile(TABLE_FILES); if (!file) return;
+  const { rows } = Core.rowsToObjects((await readRows(file, headHas('start', 'end'))).rows), out = [], errors = [];
   rows.forEach((r, i) => { const s = Core.normDate(r.start), e = Core.normDate(r.end); if (!s || !e || e < s) errors.push('Zeile ' + (i + 2) + ': Zeitraum ungültig'); else out.push({ name: String(r.name || 'Ferien').slice(0, 80), start: s, end: e }); });
   importPreview({ title: 'Ferien prüfen', file: file.name, chk: { errors }, facts: [['Ferienzeiträume', nf(out.length)]], apply: () => { commit('Ferien ersetzt', () => { S.school = out.sort((a, b) => a.start < b.start ? -1 : 1); }); } });
 };
@@ -243,21 +318,25 @@ VIEWS.data = {
     <div class="card" style="margin-bottom:14px"><h3>1 · Vorhandenen Stand übernehmen</h3><div class="sub">Der schnellste Weg von der Vorgängerversion: deren HTML-Datei oder JSON-Sicherung direkt laden – Personen, Dienstplan, Abwesenheiten, Termine, Wege und Einstellungen kommen vollständig mit.</div>
       <div class="row"><button class="btn primary" data-act="load-project">${isDesktop ? 'Projekt oder Vorgänger-Datei öffnen' : 'Projektdatei oder Vorgänger-Datei laden'}</button><span class="small muted">Formate: Projektdatei (.m1cockpit, .json) · Einzeldatei-Fassung als .json oder .html · „M1 Jahressimulation“ 3.x als .html oder .json</span></div>
       ${recentFiles().length ? html`<div class="row small" style="margin-top:10px"><span class="ink2">Zuletzt geöffnet:</span>${recentFiles().slice(0, 5).map(f => html`<button class="btn sm" data-act="open-recent" data-i="${f.index}" data-tip="${f.dir}">${f.name}</button>`)}</div>` : ''}</div>
-    <div class="card" style="margin-bottom:14px"><h3>2 · Einzelne Datenbereiche laden</h3><div class="sub">CSV mit Semikolon, Komma oder Tabulator; Datum als JJJJ-MM-TT oder TT.MM.JJJJ. Jede Datei wird zuerst geprüft und als Vorschau gezeigt.</div>
+    <div class="card" style="margin-bottom:14px" id="dataParts"><h3>2 · Einzelne Datenbereiche laden</h3><div class="sub">Excel (.xlsx, .xlsm) in der Form, in der Sie die Dateien bekommen – oder CSV mit Semikolon, Komma oder Tabulator. Jede Datei wird zuerst geprüft und als Vorschau gezeigt; erst „Übernehmen“ ändert etwas.</div>
+      <div class="row" style="margin-bottom:10px;padding:10px 12px;background:var(--surface-2);border-radius:8px">
+        <button class="btn primary" data-act="imp-auto" data-tip="Excel-Datei wählen – das Programm erkennt, was sie enthält, und öffnet die passende Prüfung">Excel-Datei wählen – wird erkannt</button>
+        <span class="small ink2 grow">Erkannt werden: Stammdaten (Berechtigungsmatrix mit Cluster), Schichtplan des Monats, Jahresurlaubsplan, Teilnehmerübersicht der Lehrgänge und K-Auswertung. Oder Sie laden die Datei unten gezielt in ihrem Datenbereich.</span></div>
       <div class="row" style="margin-bottom:12px;padding:10px 12px;background:var(--surface-2);border-radius:8px">
-        <span class="small ink2">Zeitraum für Dienstplan und Abwesenheiten</span>
+        <span class="small ink2">Zeitraum für Listen (Dienstplan, Abwesenheiten)</span>
         <input type="date" data-chg="imp" data-f="from" value="${sc.start}" min="${yr}-01-01" max="${yr}-12-31" aria-label="Zeitraum von"><span class="muted">bis</span><input type="date" data-chg="imp" data-f="to" value="${sc.end}" min="${yr}-01-01" max="${yr}-12-31" aria-label="Zeitraum bis">
         ${hist2 ? html`<span class="small muted">Zuletzt geladen: ${hist2}</span>` : ''}</div>
       <div class="datacards">
-        ${card('Stammdaten', 'Personalnummer, Name, Cluster, Ziel und Berechtigungen. CSV oder Excel (Blatt mit Spalte „Personalnummer“). Auch als reines Cluster-Update nutzbar.', html`<button class="btn" data-act="imp-people">Datei wählen</button>${tpl('people')}`)}
-        ${card('Dienstplan', 'Liste (pk; date; area; shift) oder Matrix mit einer Zeile je Person und einer Spalte je Datum. Dienste: Früh, Spät, Nacht, Frei oder F / S / N / OFF.', html`<button class="btn" data-act="imp-roster">Datei wählen</button>${tpl('roster')}<button class="btn sm" data-act="exp-roster" data-tip="Aktueller Dienstplan im gewählten Zeitraum als bearbeitbare CSV">Arbeitsvorlage</button>`,
-          html`<label class="c small"><input type="checkbox" data-chg="imp" data-f="gaps" ${IMP.gaps ? raw('checked') : ''}> Lücken zulassen (fehlende Personentage bleiben ohne Zuordnung)</label>`)}
-        ${card('Urlaubsplan und Abwesenheiten', 'Am einfachsten: die Excel-Tabelle des Urlaubsplans (eine Zeile je Person, eine Spalte je Tag, Kürzel wie U oder K). Alternativ eine Liste pk; start; end; type.', html`<button class="btn primary" data-act="imp-matrix">Excel-Tabelle je Tag</button><button class="btn" data-act="imp-absences">Liste (Von/Bis)</button>${tpl('absences')}`,
+        ${card('Stammdaten', 'Excel in der Form der Berechtigungsmatrix: Name, Personalnummer, Organisation, Berechtigung je Muster und Cluster (z. B. „4A - …“). Oder CSV. Auch als reines Cluster-Update nutzbar.', html`<button class="btn" data-act="imp-people">Excel oder CSV wählen</button>${tpl('people')}`)}
+        ${card('Dienstplan', 'Der Schichtplan des Monats als Excel: eine Zeile je Person, eine Spalte je Tag, in den Zellen die Schichtsymbole – sie bleiben so sichtbar. Alternativ eine CSV-Liste pk; date; area; shift.', html`<button class="btn primary" data-act="imp-shiftplan">Schichtplan (Excel)</button><button class="btn" data-act="imp-roster">Liste (CSV)</button>${tpl('roster')}<button class="btn sm" data-act="exp-roster" data-tip="Aktueller Dienstplan im gewählten Zeitraum als bearbeitbare CSV">Arbeitsvorlage</button>`,
+          html`<label class="c small"><input type="checkbox" data-chg="imp" data-f="gaps" ${IMP.gaps ? raw('checked') : ''}> Nur für die Liste: Lücken zulassen (fehlende Personentage bleiben ohne Zuordnung)</label>`)}
+        ${card('Urlaubsplan und Abwesenheiten', 'Der Jahresurlaubsplan als Excel (.xlsx oder .xlsm): eine Zeile je Person, eine Spalte je Tag, Kürzel wie U, FU oder A – auch mit einem Block je Team. Alternativ eine Liste pk; start; end; type.', html`<button class="btn primary" data-act="imp-matrix">Urlaubsplan (Excel)</button><button class="btn" data-act="imp-absences">Liste (Von/Bis)</button>${tpl('absences')}`,
           html`<label class="c small"><input type="checkbox" data-chg="imp" data-f="complete" ${IMP.complete ? raw('checked') : ''}> Nur für die Liste: Datei enthält alle Abwesenheiten aller Personen im Zeitraum</label>`)}
-        ${card('Lehrgangstermine', 'Die Teilnehmerübersicht der Lehrgänge (Excel mit einem Blatt je Lehrgangsfamilie) wird erkannt und mit ihren Teilnehmern gelesen. Oder eine eigene Liste: Lehrgang; Art; Zielmuster; Beginn; Ende; Plätze – optional je Zeile ein Teilnehmer. CSV oder Excel.', html`<button class="btn" data-act="crs-import">Datei wählen</button><button class="btn sm" data-act="crs-tpl">Leere Vorlage</button><button class="btn sm" data-act="go-courses">Zum Modul Lehrgänge</button>`)}
-        ${card('Feste Termine', 'Gebuchte Kurse und andere feste Maßnahmen: pk; type; title; start; end und optional die Verlustfaktoren.', html`<button class="btn" data-act="imp-events">Datei wählen</button>${tpl('events')}`)}
-        ${card('Tageskapazität (optional)', 'Eigene Tageswerte statt der Ableitung aus dem Dienstplan: date; area; shift; net; min; zero; checked.', html`<button class="btn" data-act="imp-capacity">Datei wählen</button>${tpl('capacity')}`)}
-        ${card('Ferien', 'name; start; end – ersetzt die hinterlegten Ferienzeiträume.', html`<button class="btn" data-act="imp-school">Datei wählen</button>${tpl('school')}`)}
+        ${card('Lehrgangstermine', 'Die Teilnehmerübersicht der Lehrgänge (Excel mit einem Blatt je Lehrgangsfamilie) wird erkannt und mit ihren Teilnehmern gelesen. Oder eine eigene Liste: Lehrgang; Art; Zielmuster; Beginn; Ende; Plätze – optional je Zeile ein Teilnehmer. Excel oder CSV.', html`<button class="btn" data-act="crs-import">Excel oder CSV wählen</button><button class="btn sm" data-act="crs-tpl">Leere Vorlage</button><button class="btn sm" data-act="go-courses">Zum Modul Lehrgänge</button>`)}
+        ${card('Krankenquote', 'Die K-Auswertung als Excel (Blatt „DAILY K-QUOTA“): Aus Anwesenheits- und Krankenstunden je Tag entsteht die Krankenreserve je Monat. Die Auswertung enthält keine Personen.', html`<button class="btn" data-act="imp-sick">K-Auswertung wählen</button><button class="btn sm" data-act="go" data-id="capacity">Zur Kapazität</button>`)}
+        ${card('Feste Termine', 'Gebuchte Kurse und andere feste Maßnahmen: pk; type; title; start; end und optional die Verlustfaktoren. Excel oder CSV.', html`<button class="btn" data-act="imp-events">Datei wählen</button>${tpl('events')}`)}
+        ${card('Tageskapazität (optional)', 'Eigene Tageswerte statt der Ableitung aus dem Dienstplan: date; area; shift; net; min; zero; checked. Excel oder CSV.', html`<button class="btn" data-act="imp-capacity">Datei wählen</button>${tpl('capacity')}`)}
+        ${card('Ferien', 'name; start; end – ersetzt die hinterlegten Ferienzeiträume. Excel oder CSV.', html`<button class="btn" data-act="imp-school">Datei wählen</button>${tpl('school')}`)}
       </div></div>
     <div class="grid2" style="margin-bottom:14px">
       <div class="card"><h3>3 · Sichern und weitergeben</h3><div class="sub">Dateien mit Personendaten tragen „VERTRAULICH“ im Namen</div>

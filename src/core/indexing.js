@@ -1,4 +1,4 @@
-import { ABS_TYPES, AREAS } from './constants.js';
+import { ABS_COURSE, ABS_TYPES, AREAS } from './constants.js';
 import { fin, kArea, kOf, kShift, num } from './util.js';
 import { makeCalendar, validDate } from './dates.js';
 import { decodeRoster } from './roster.js';
@@ -13,8 +13,9 @@ export const newLoad = n => {
   const mk = () => Array.from({ length: 9 }, () => new Float64Array(n));
   return { loss: mk(), mentor: mk(), tec: mk(), exam: mk() };
 };
-/** Zuordnung einer Person an einem Tag: Index Bereich×Dienst oder -1 (kein Dienst). */
+/** Zuordnung einer Person an einem Tag: Index Bereich×Dienst oder -1 (kein Dienst – dienstfrei oder als „im Lehrgang“ geführt). */
 export function assign(ix, i, d) {
+  if (ix.abs[i][d] === ABS_COURSE) return -1;       // im Lehrgang: kein produktiver Dienst, also auch kein Maßnahmenverlust an diesem Tag
   const c = ix.ros[i][d];
   if (c >= 2) return c - 2;
   if (c === 1 || ix.strict) return -1;

@@ -23,7 +23,9 @@ export const DEFAULT_ROUTES = {
   '1': ['FitCheck', 'ICA'], '2': [LOGBOOK, 'FitCheck', 'ICA'], '3': [LOGBOOK, 'FitCheck', 'ICA'],
   '4A': [LOGBOOK, 'FitCheck', 'ICA'], '4B': [LOGBOOK, 'FitCheck', 'ICA'], '5': [LOGBOOK]
 };
-export const ABS_TYPES = ['Urlaub', 'Krank', 'Sonstiges'];
+export const ABS_TYPES = ['Urlaub', 'Krank', 'Sonstiges', 'Lehrgang'];
+/** Kennzahl der Abwesenheit „Lehrgang“ im Index (ix.abs): die Person ist im Lehrgang – nicht produktiv, kein Anteil an der Kapazität. */
+export const ABS_COURSE = ABS_TYPES.indexOf('Lehrgang') + 1;
 export const TARGETS = ['A320', 'A330', 'A350', 'A380', 'A350/A380 Kombikurs'];
 export const LEVELS = ['CAB', 'CAT A', 'TEC', 'CAT B'];
 export const PATTERNS = ['A320', 'A330', 'A350', 'A380'];

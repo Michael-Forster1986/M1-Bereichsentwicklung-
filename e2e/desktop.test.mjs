@@ -750,13 +750,14 @@ test('Dienstplan je Person: große Seitenleiste, Auswahl, Zeitraum, Wochenfolge 
 
 test('Schichtplan: Excel des Auswertungssystems einspielen, Symbole zuordnen und im Dienstplan sehen', async () => {
   // Tabelle im Aufbau des Auswertungssystems: Tage „01⏎Fr“ in Zeile 1, Beschriftung in Zeile 2, Monat und Jahr im Filtertext.
-  // Drei erfundene Personen, die es im Projekt nicht gibt, und eine vorhandene.
+  // Drei erfundene Personen, die es im Projekt nicht gibt, und eine vorhandene. Adler ist vom 25. bis 29. im Lehrgang (LC*),
+  // Christ trägt am 20. ein Symbol, das sich nicht ablesen lässt (C).
   const Core = await import('../src/core/index.js');
   const cal = Core.makeCalendar(2027), WD = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
   const day = ['DayDateRowWidth', '', '', '', ''], label = ['Team', 'Nachname', 'Vorname', 'U-Nummer', 'MF'];
   for (let d = 0; d < 31; d++) { day.push(String(cal.dom[d]).padStart(2, '0') + '\r\n' + WD[cal.dow[d]]); label.push('Erstes Datum: ShiftShort_Masking'); }
   const who = [['L/TM-M 12 MUC - CAB', 'Adler', 'Anna', '700101A', 'CAB'], ['L/TM-M 12 MUC - CAB', 'Bach', 'Ben', '700102B', 'CAB'], ['L/TM-M 12 MUC - IFE', 'Christ', 'Clara', '700103C', 'IFE'], ['Übung', 'Person', '001', 'D00001', 'CAB']];
-  const cell = (i, d) => cal.dow[d] === 0 || cal.dow[d] === 6 ? '-' : i === 1 && cal.dom[d] >= 11 && cal.dom[d] <= 15 ? 'Up' : i === 2 && cal.dom[d] === 20 ? 'LC*' : i === 2 ? 'S1' : i === 3 ? 'N2' : 'F1';
+  const cell = (i, d) => cal.dow[d] === 0 || cal.dow[d] === 6 ? '-' : i === 0 && cal.dom[d] >= 25 && cal.dom[d] <= 29 ? 'LC*' : i === 1 && cal.dom[d] >= 11 && cal.dom[d] <= 15 ? 'Up' : i === 2 && cal.dom[d] === 20 ? 'C' : i === 2 ? 'S1' : i === 3 ? 'N2' : 'F1';
   const rows = [day, label, ...who.map((p, i) => [...p, ...Array.from({ length: 31 }, (_, d) => cell(i, d))]), [], ['Angewendete Filter: \r\nSlicerCheckMonth ist 1\r\nYear-Default ist 2027\r\nMonat-Default ist Januar']];
   const xlsx = path.join(TMP, 'Schichtplan_M1_Januar_27.xlsx');
   fs.writeFileSync(xlsx, await Core.writeXlsx([{ name: 'Export', rows }]));
@@ -769,8 +770,10 @@ test('Schichtplan: Excel des Auswertungssystems einspielen, Symbole zuordnen und
   assert.match(facts, /1 im Projekt gefunden · 3 neu/);
   assert.equal(await page.inputValue('#spMonth'), '1', 'Monat aus dem Filtertext');
   assert.equal(await page.isChecked('#spPeople'), true);
-  // Vorschläge nur, wo sich die Bedeutung ablesen lässt; „Up“ und „LC*“ sind offen
-  assert.equal(await page.locator('#spSyms tbody tr').count(), 6);
+  // Vorschläge nur, wo sich die Bedeutung ablesen lässt; „Up“ und „C“ sind offen. „LC*“ ist als Lehrgang vorgeschlagen.
+  assert.equal(await page.locator('#spSyms tbody tr').count(), 7);
+  assert.equal(await page.inputValue('#spSyms select[data-s="LC*"]'), 'Lehrgang');
+  assert.match(await page.locator('#spSyms select[data-s="C"]').innerText(), /Lehrgang – nicht produktiv/, 'Bedeutung „Lehrgang“ steht zur Auswahl');
   assert.equal(await page.inputValue('#spSyms select[data-s="F1"]'), 'Früh');
   assert.equal(await page.inputValue('#spSyms select[data-s="N2"]'), 'Nacht');
   assert.equal(await page.inputValue('#spSyms select[data-s="-"]'), 'Frei');
@@ -778,7 +781,7 @@ test('Schichtplan: Excel des Auswertungssystems einspielen, Symbole zuordnen und
   assert.equal(await page.locator('#spSyms tr.rowwarn').count(), 2);
   await page.selectOption('#spSyms select[data-s="Up"]', 'Urlaub');
   assert.equal(await page.locator('#spSyms tr.rowwarn').count(), 1);
-  assert.match(await page.locator('#spSum').innerText(), /4 Personen · 78 Diensttage · 40 dienstfreie Tage · 1 Abwesenheiten mit 5 Tagen · 1 Tage mit Symbol ohne Bedeutung/);
+  assert.match(await page.locator('#spSum').innerText(), /4 Personen · 73 Diensttage · 40 dienstfreie Tage · 2 Abwesenheiten mit 10 Tagen \(davon 5 Tage im Lehrgang – nicht produktiv\) · 1 Tage mit Symbol ohne Bedeutung/);
   await page.click('#modal [data-act="m:ok"]');
   await page.waitForSelector('.rs-tbl');
   await waitFor(async () => /Schichtplan übernommen: 4 Personen \(3 neu angelegt\)/.test(await toastText()), 'Meldung zur Übernahme');
@@ -790,20 +793,25 @@ test('Schichtplan: Excel des Auswertungssystems einspielen, Symbole zuordnen und
   assert.equal(cells.length, 31);
   assert.deepEqual(cells.slice(3, 10), ['F1:k-f', 'F1:k-f', 'F1:k-f', 'F1:k-f', 'F1:k-f', '-:k-free', '-:k-free']);          // Mo 04.01. – So 10.01.
   assert.deepEqual(cells.slice(10, 15), ['Up:k-away', 'Up:k-away', 'Up:k-away', 'Up:k-away', 'Up:k-away']);
+  // Lehrgang: eigene Farbe, und der Hinweis sagt, was das für die Kapazität heißt
+  await page.fill('#q-roster', 'Adler'); await waitFor(async () => (await page.locator('.rs-tbl tbody tr').count()) === 1 && /Adler/.test(await page.locator('.rs-tbl tbody').innerText()), 'Person im Lehrgang');
+  assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.rs-tbl tbody tr td.k-course')].map(td => td.textContent.trim())), ['LC*', 'LC*', 'LC*', 'LC*', 'LC*']);
+  assert.match(await page.locator('#rsLegend').innerText(), /Lehrgang/);
   await page.fill('#q-roster', 'Christ'); await waitFor(async () => (await page.locator('.rs-tbl tbody tr').count()) === 1 && /Christ/.test(await page.locator('.rs-tbl tbody').innerText()), 'andere Person');
   assert.equal(await page.locator('.rs-tbl td.k-open').count(), 1, 'Symbol ohne Bedeutung fällt auf');
-  assert.equal((await page.locator('.rs-tbl td.k-open').innerText()).trim(), 'LC*');
+  assert.equal((await page.locator('.rs-tbl td.k-open').innerText()).trim(), 'C');
   assert.match(await page.locator('#rsLegend').innerText(), /1 Symbol hat noch keine Bedeutung/);
   // Bedeutung nachträglich festlegen: gilt sofort
   await page.click('#rsLegend [data-act="sym-map"]'); await page.waitForSelector('#smSyms');
-  await page.selectOption('#smSyms select[data-s="LC*"]', 'Sonstiges');
+  await page.selectOption('#smSyms select[data-s="C"]', 'Lehrgang');
   await page.click('#modal [data-act="m:ok"]');
   await waitFor(async () => /Bedeutung gespeichert/.test(await toastText()), 'Bedeutung gespeichert');
   await waitFor(async () => (await page.locator('.rs-tbl td.k-open').count()) === 0, 'kein offenes Symbol mehr');
+  assert.equal(await page.locator('.rs-tbl td.k-course').count(), 1);
   // im Personenkalender stehen dieselben Symbole
   await page.click('.rs-tbl tbody .rs-name button'); await page.waitForSelector('#pcal');
   await waitFor(async () => (await page.locator('#pcal b.sy').count()) === 31, 'Symbole im Personenkalender');
-  assert.equal(await page.locator('#pcal b.sy:text-is("LC*")').count(), 1);
+  assert.equal(await page.locator('#pcal b.sy:text-is("C")').count(), 1);
   await page.click('[data-act="drawer-close"]'); await page.fill('#q-roster', '');
   // Projektdatei: Personen, Dienstplan, Abwesenheiten, Symbole und die gemerkte Zuordnung
   const file = path.join(TMP, 'Schichtplan.m1cockpit');
@@ -811,12 +819,18 @@ test('Schichtplan: Excel des Auswertungssystems einspielen, Symbole zuordnen und
   await waitFor(() => fs.existsSync(file), 'Projektdatei mit Schichtplan');
   const prj = JSON.parse(fs.readFileSync(file, 'utf8')), st = prj.years[prj.active], anna = st.people.find(p => p.pk === '700101A');
   assert.deepEqual([anna.name, anna.org, anna.rights, anna.cluster], ['Adler, Anna', 'L/TM-M 12 MUC - CAB', 'CAB', 'offen']);
-  assert.deepEqual(st.settings.symbols, { '-': 'Frei', F1: 'Früh', S1: 'Spät', N2: 'Nacht', Up: 'Urlaub', 'LC*': 'Sonstiges' });
-  assert.deepEqual([...st.symbols.list].sort(), ['-', 'F1', 'LC*', 'N2', 'S1', 'Up']);
+  assert.deepEqual(st.settings.symbols, { '-': 'Frei', F1: 'Früh', S1: 'Spät', N2: 'Nacht', Up: 'Urlaub', 'LC*': 'Lehrgang', C: 'Lehrgang' });
+  assert.deepEqual([...st.symbols.list].sort(), ['-', 'C', 'F1', 'LC*', 'N2', 'S1', 'Up']);
   assert.deepEqual(Object.keys(st.symbols.days).sort(), ['700101A', '700102B', '700103C', 'D00001']);
-  assert.deepEqual(st.absences.filter(x => ['700102B', '700103C'].includes(x.pk)), [{ pk: '700102B', type: 'Urlaub', start: '2027-01-11', end: '2027-01-15' }, { pk: '700103C', type: 'Sonstiges', start: '2027-01-20', end: '2027-01-20' }]);
+  assert.deepEqual(st.absences.filter(x => ['700101A', '700102B', '700103C'].includes(x.pk)).sort((a, b) => a.pk < b.pk ? -1 : 1), [{ pk: '700101A', type: 'Lehrgang', start: '2027-01-25', end: '2027-01-29' },
+    { pk: '700102B', type: 'Urlaub', start: '2027-01-11', end: '2027-01-15' }, { pk: '700103C', type: 'Lehrgang', start: '2027-01-20', end: '2027-01-20' }]);
   const back = Core.sanitize(st).state, days = Core.symbolsOf(back, '700103C', cal.n);
-  assert.deepEqual(days.slice(17, 24), ['S1', 'S1', 'LC*', 'S1', 'S1', '-', '-']);
+  assert.deepEqual(days.slice(17, 24), ['S1', 'S1', 'C', 'S1', 'S1', '-', '-']);
+  // wer im Lehrgang ist, ist nicht produktiv: kein Dienst an diesen Tagen, kein Anteil an der freien Kapazität
+  const ix = Core.buildIndex(back), ai = ix.pi.get('700101A'), inCourse = cal.idx('2027-01-26'), onDuty = cal.idx('2027-01-19');
+  assert.deepEqual([ix.abs[ai][inCourse], Core.assign(ix, ai, inCourse), Core.assign(ix, ai, onDuty)], [Core.ABS_COURSE, -1, 0]);
+  back.absences = back.absences.filter(x => x.pk !== '700101A'); back.roster['700101A'] = back.roster['700102B'];      // Gegenprobe: dieselbe Woche im Frühdienst
+  assert.equal(Core.buildIndex(back).cap.base[0][inCourse], ix.cap.base[0][inCourse] + 1);
   assert.ok(st.realImports.some(r => r.kind === 'roster' && r.file === 'Schichtplan_M1_Januar_27.xlsx'));
 });
 
@@ -906,6 +920,114 @@ test('Lehrgangsübersicht: Excel mit einem Blatt je Lehrgangsfamilie einspielen,
   await bar('2027-1002').click(); await page.waitForSelector('#crsDetail #crsExt');
   await page.fill('#crsExt', '5'); await page.dispatchEvent('#crsExt', 'change');
   await waitFor(async () => (await bar('2027-1002').innerText()).trim() === '1+5/6 ✓', 'ausgebucht nach der Änderung');
+});
+
+test('Daten laden: Excel in der gelieferten Form – Stammdaten, Jahresurlaubsplan (.xlsm) und K-Auswertung werden erkannt', async () => {
+  // Alles erfunden. Adler, Bach und Christ stehen seit dem Schichtplan im Projekt: Der Januar ist eingespielt, Adler ist vom 25. bis 29. im Lehrgang.
+  const Core = await import('../src/core/index.js');
+  const cal = Core.makeCalendar(2027), WD = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'], serial = iso => String(Core.excelDate(iso));
+  const snap = async name => { const f = path.join(TMP, name); await nextSave(f); await menu('act', 'save-project-as'); await waitFor(() => fs.existsSync(f), name); const prj = JSON.parse(fs.readFileSync(f, 'utf8')); return prj.years[prj.active]; };
+  const write = async (name, sheets) => { const f = path.join(TMP, name); fs.writeFileSync(f, await Core.writeXlsx(sheets)); return f; };
+  const choose = async (act, file) => {
+    await menu('go', 'data'); await page.waitForSelector('#dataParts [data-act="' + act + '"]');
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.click('#dataParts [data-act="' + act + '"]')]);
+    await chooser.setFiles(file);
+  };
+  await menu('go', 'data'); await page.waitForSelector('#dataParts');
+  for (const act of ['imp-auto', 'imp-people', 'imp-shiftplan', 'imp-roster', 'imp-matrix', 'imp-absences', 'crs-import', 'imp-sick', 'imp-events', 'imp-capacity', 'imp-school']) assert.equal(await page.locator('#dataParts [data-act="' + act + '"]').count(), 1, act);
+  const before = await snap('Vor-Excel.m1cockpit');
+
+  // 1 · Stammdaten: Blatt „Berechtigungsmatrix“, Kopfzeile erst in Zeile 4, leere Spalte „U-Nummer“, Cluster als Beschriftung
+  const head = ['Name', 'Personalnummer', 'U-Nummer', 'Organisation', 'M-Bereich', 'A320 Family', 'A330', 'A350', 'A380', 'CFM56', 'Musterabdeckung', 'Höchste Berechtigung', 'B1+B2', 'Ablaufdatum', 'Cluster'];
+  const people = await write('Bereichsentwicklung_M1_mit_Cluster.xlsx', [{ name: 'Hinweise', rows: [['Beispiel – alle Angaben erfunden']] }, { name: 'Berechtigungsmatrix', rows: [['Bereichsentwicklung M1'], ['Stand: 01.12.2026'], [], head,
+    ['Adler, Anna', '700101A', '', 'L/TM-M 12 MUC - CAB', 'M1', 'B1', 'B1', '', '', 'x', '2', 'B1', 'nein', serial('2028-03-15'), '4A - B1 in Ausbildung'],
+    ['Bach, Ben', '700102B', '', 'L/TM-M 12 MUC - CAB', 'M1', 'A', '', '', '', '', '1', 'CAT A', '', '', '3 - CAT A'],
+    ['Dorn, David', '700104D', '', 'L/TM-M 12 MUC - IFE', 'M1', '', '', '', '', '', '0', '', '', '', '1 - Neueinsteiger']] }]);
+  await choose('imp-auto', people);
+  await page.waitForSelector('#modal input[name=pmode]');
+  let body = await page.locator('#modal').innerText();
+  assert.match(body, /Stammdaten prüfen/); assert.match(body, /Excel-Blatt „Berechtigungsmatrix“/); assert.match(body, /Personen in der Datei\s+3/);
+  assert.match(body, /name, pk, org, area, A320, A330, A350, A380, rights, cluster/); assert.match(body, /1 \/ 2/); assert.match(body, /Prüfung bestanden/);
+  await page.click('#modal [data-act="m:ok"]');
+  await waitFor(async () => /1 Personen neu, 2 aktualisiert/.test(await toastText()), 'Stammdaten übernommen');
+  let st = await snap('Nach-Stammdaten.m1cockpit'); const who = pk => st.people.find(p => p.pk === pk);
+  assert.equal(st.people.length, before.people.length + 1, 'abgeglichen: eine Person neu, alle anderen bleiben');
+  assert.deepEqual([who('700101A').cluster, who('700101A').rights, who('700101A').patterns.A320, who('700102B').cluster, who('700104D').name, who('700104D').cluster, who('700104D').org], ['4A', 'B1', 'B1', '3', 'Dorn, David', '1', 'L/TM-M 12 MUC - IFE']);
+
+  // 2 · Jahresurlaubsplan als .xlsm: Datumszeile, je Team ein Block mit Überschrift, Summen- und Zählzeilen
+  const C0 = 8, blank = () => Array(C0 + cal.n).fill(''), r1 = blank(), r3 = blank(), r4 = blank(), r5 = blank(), r6 = blank();
+  r1[0] = '2027'; [r6[3], r6[4], r6[5], r6[6]] = ['U', 'A', 'FU', 'FaT'];
+  for (let d = 0; d < cal.n; d++) { if (cal.dom[d] === 1) r1[C0 + d] = Core.MONTH_NAMES[cal.month[d]]; r3[C0 + d] = serial(cal.iso[d]); r4[C0 + d] = cal.dow[d] % 6 ? 'JA' : '#N/A'; r5[C0 + d] = String(cal.dom[d]); r6[C0 + d] = WD[cal.dow[d]]; }
+  const plan = [r1, blank(), r3, r4, r5, r6];
+  const block = (team, rows) => {
+    const title = blank(), hd = blank(), sum = blank(); title[0] = team; [hd[0], hd[1], hd[2]] = ['Name', 'PK', 'U-Anspruch']; sum[0] = 'Summe'; plan.push(title, hd);
+    for (const [name, id, marks] of rows) { const r = blank(); [r[0], r[1], r[2]] = [name, id, '30']; for (const [from, len, code] of marks) for (let d = cal.idx(from), n = 0; n < len; d++, n++) { r[C0 + d] = code; sum[C0 + d] = String((+sum[C0 + d] || 0) + 1); } plan.push(r); }
+    plan.push(sum);
+    for (const lab of ['U', 'A', 'H', 'FU', 'SUM', 'FaT']) { const c = blank(); c[7] = lab; for (let d = 0; d < cal.n; d += 3) c[C0 + d] = String(d % 4); plan.push(c); }
+    plan.push(blank());
+  };
+  block('L/TM-M 12 MUC - CAB', [['Adler, Anna', '700101A', [['2027-01-26', 2, 'U'], ['2027-02-08', 5, 'U'], ['2027-08-16', 5, 'FU']]],      // 26./27.01.: dort gilt der Schichtplan (Lehrgang)
+    ['#REF!', 'U700102', [['2027-02-15', 5, 'U'], ['2027-10-04', 3, 'LG']]]]);                                                              // Namenszelle mit Fehlerwert, Nummer in anderer Schreibweise
+  block('L/TM-M 12 MUC - IFE', [['Christ, Clara', '', [['2027-03-01', 5, 'u']]], ['Fremd, Fritz', '799999X', [['2027-03-08', 5, 'U']]]]);
+  const jup = await write('M1_JUP_2027.xlsm', [{ name: 'Feiertage', rows: [['Datum'], [serial('2027-01-01')]] }, { name: 'M1', rows: plan }]);
+  await choose('imp-auto', jup);
+  await page.waitForSelector('#modal #mxCodes');
+  body = await page.locator('#modal').innerText();
+  assert.match(body, /Urlaubsplan prüfen/); assert.match(body, /Datum je Spalte · reiner Abwesenheitsplan/); assert.match(body, /01\.01\.2027 – 31\.12\.2027 · 365 Tage/); assert.match(body, /Personen erkannt\s+3 von \d+/);
+  assert.match(body, /1 Zeilen? ohne bekannte Person/); assert.doesNotMatch(body, /Summe|U-Anspruch/, 'Überschriften, Summen- und Zählzeilen sind keine Personen');
+  assert.equal(await page.locator('#mxCodes tbody tr').count(), 3);
+  assert.deepEqual([await page.inputValue('#mxCodes [data-c="U"]'), await page.inputValue('#mxCodes [data-c="FU"]'), await page.inputValue('#mxCodes [data-c="LG"]')], ['Urlaub', 'Sonstiges', 'Lehrgang']);
+  assert.match(await page.locator('#mxCodes tbody tr').first().innerText(), /auch u/);
+  assert.match(await page.locator('#mxHeld').innerText(), /3 Personen der Tabelle ist schon ein Schichtplan eingespielt \(Januar\)[\s\S]*2 Einträge des Urlaubsplans an diesen Tagen werden nicht übernommen/);
+  assert.match(await page.locator('#mxSum').innerText(), /5 Abwesenheiten mit 23 Tagen für 3 Personen \(davon 3 Tage im Lehrgang – nicht produktiv\)/);
+  await page.selectOption('#mxCodes [data-c="FU"]', 'Urlaub');
+  await page.click('#modal [data-act="m:ok"]');
+  await waitFor(async () => /Urlaubsplan übernommen: 5 Abwesenheiten mit 23 Tagen · 2 Einträge an Schichtplan-Tagen nicht übernommen/.test(await toastText()), 'Urlaubsplan übernommen');
+  st = await snap('Nach-Urlaubsplan.m1cockpit');
+  const abs = pk => st.absences.filter(a => a.pk === pk).map(a => a.type + ' ' + a.start + ' ' + a.end).sort();
+  assert.deepEqual(abs('700101A'), ['Lehrgang 2027-01-25 2027-01-29', 'Urlaub 2027-02-08 2027-02-12', 'Urlaub 2027-08-16 2027-08-20'], 'der Lehrgang aus dem Schichtplan bleibt');
+  assert.deepEqual(abs('700102B'), ['Lehrgang 2027-10-04 2027-10-06', 'Urlaub 2027-01-11 2027-01-15', 'Urlaub 2027-02-15 2027-02-19']);
+  assert.deepEqual(abs('700103C'), ['Lehrgang 2027-01-20 2027-01-20', 'Urlaub 2027-03-01 2027-03-05']);
+  assert.deepEqual([st.settings.codes.U, st.settings.codes.FU, st.settings.codes.LG], ['Urlaub', 'Urlaub', 'Lehrgang']);
+  assert.ok(st.realImports.some(r => r.kind === 'absences' && r.file === 'M1_JUP_2027.xlsm'));
+  // beim nächsten Einspielen ist die Zuordnung gemerkt
+  await choose('imp-matrix', jup); await page.waitForSelector('#modal #mxCodes');
+  assert.equal(await page.inputValue('#mxCodes [data-c="FU"]'), 'Urlaub');
+  assert.match(await page.locator('#mxCodes tbody').innerText(), /gemerkt/);
+  await page.click('#modal [data-act="modal-close"]');
+
+  // 3 · K-Auswertung: je Tag und Bereich Anwesenheits- und Krankenstunden – daraus die Krankenreserve je Monat
+  const kHead = ['KW', 'L/T', 'Quote L/T', 'Quote MUC', 'MUCL/TMM32', 'Anw.', 'K', 'MUCL/TMM1*', 'Anw.', 'K'], kRows = [['DAILY K-QUOTA'], kHead];
+  for (let t = Date.UTC(2025, 0, 1); t <= Date.UTC(2026, 9, 27); t += 864e5) { const dt = new Date(t), y26 = dt.getUTCFullYear() === 2026; kRows.push(['1', serial(dt.toISOString().slice(0, 10)), '', '', '', '1000', y26 ? '120' : '100', '', '1000', y26 ? '80' : '60']); }
+  const sick = await write('UpdateDailyWeekly_K_Auswertung.xlsx', [{ name: 'Erläuterungen', rows: [['Summen je Bereich – keine Personen']] }, { name: 'DAILY K-QUOTA', rows: kRows }, { name: 'Chart', rows: [['']] }]);
+  await choose('imp-auto', sick);
+  await page.waitForSelector('#modal #skTbl');
+  body = await page.locator('#modal').innerText();
+  assert.match(body, /Krankenquote prüfen/); assert.match(body, /DAILY K-QUOTA/); assert.match(body, /01\.01\.2025 – 27\.10\.2026/);
+  assert.equal(await page.locator('#skUnit option:checked').innerText(), 'MUCL/TMM1*');
+  assert.equal(await page.inputValue('#skBasis'), 'recent');
+  assert.equal(await page.locator('#skTbl tbody tr').count(), 12);
+  assert.match(await page.locator('#skTbl tbody tr').first().innerText(), /Januar[\s\S]*7,00 %[\s\S]*Jan 2025, Jan 2026 · 62 Tage/);
+  await page.selectOption('#skBasis', 'latest');
+  await waitFor(async () => /8,00 %[\s\S]*Jan 2026 · 31 Tage/.test(await page.locator('#skTbl tbody tr').first().innerText()), 'Grundlage: jüngster Stand');
+  await page.selectOption('#skBasis', 'recent');
+  await waitFor(async () => /7,00 %/.test(await page.locator('#skTbl tbody tr').first().innerText()), 'Grundlage: zwei Jahre');
+  await page.click('#modal [data-act="m:ok"]');
+  await waitFor(async () => /Krankenreserve je Monat übernommen \(MUCL\/TMM1\*\)/.test(await toastText()), 'Krankenreserve übernommen');
+  st = await snap('Nach-Krankenquote.m1cockpit');
+  assert.deepEqual(st.settings.sick, [7, 7, 7, 7, 7, 7, 7, 7, 7, 6.93, 6, 6]);
+  await menu('go', 'capacity'); await page.waitForSelector('[data-act="imp-sick"]');
+
+  // 4 · Schichtplan und Lehrgangsübersicht werden über denselben Knopf erkannt; die Liste des Dienstplans nimmt die Excel ebenfalls
+  await choose('imp-auto', path.join(TMP, 'Schichtplan_M1_Januar_27.xlsx')); await page.waitForSelector('#modal #spSyms');
+  assert.equal(await page.inputValue('#spSyms select[data-s="C"]'), 'Lehrgang', 'gemerkte Bedeutung');
+  await page.click('#modal [data-act="modal-close"]');
+  await choose('imp-roster', path.join(TMP, 'Schichtplan_M1_Januar_27.xlsx')); await page.waitForSelector('#modal #spSyms'); await page.click('#modal [data-act="modal-close"]');
+  await choose('imp-auto', path.join(TMP, 'Teilnehmeruebersicht_Lehrgaenge_2027.xlsx')); await page.waitForSelector('#modal #ovTbl'); await page.click('#modal [data-act="modal-close"]');
+  // was sich nicht erkennen lässt, wird gemeldet statt geraten
+  await choose('imp-auto', await write('Irgendwas.xlsx', [{ name: 'Tabelle1', rows: [['irgendwas', 'anderes'], ['1', '2']] }]));
+  await waitFor(async () => /Die Datei wurde nicht erkannt/.test(await toastText()), 'Meldung: nicht erkannt');
+  assert.equal(await page.locator('#modal [data-act^="m:"]').count(), 0);
 });
 
 test('keine Programmfehler in der Oberfläche', () => { assert.deepEqual(errors, []); });

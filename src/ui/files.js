@@ -19,6 +19,20 @@ export async function download(name, content, mime = 'application/json') {
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
   return name;
 }
+/** Tabellen, die eingespielt werden können: Excel (.xlsx, auch mit Makros als .xlsm) oder CSV. */
+export const TABLE_FILES = '.xlsx,.xlsm,.csv,.txt';
+export const isExcel = file => Core.isXlsxName(file && file.name);
+/** Liest die Tabellen einer Datei: je Excel-Blatt eine, bei CSV genau eine. Leere Blätter entfallen. */
+export async function readTables(file) {
+  if (isExcel(file)) {
+    const t = (await Core.readXlsx(file)).filter(x => x.rows.some(r => r.some(Boolean)));
+    if (!t.length) throw new Error('Die Excel-Datei enthält keine Daten');
+    return t;
+  }
+  if (/\.xlsb?$/i.test(file.name)) throw new Error('Dieses Excel-Format kann nicht gelesen werden – bitte in Excel als .xlsx speichern');
+  if (file.size > 30e6) throw new Error('Datei zu groß (max. 30 MB)');
+  return [{ name: 'CSV', rows: Core.parseCSV(await file.text()) }];
+}
 export function pickFile(accept) {
   return new Promise(resolve => {
     const inp = $('#filePick'); inp.value = ''; inp.accept = accept;

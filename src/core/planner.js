@@ -1,4 +1,4 @@
-import { AREAS, EPS, GATE_TYPES, LOGBOOK, PREP, ROUTE_CLUSTERS } from './constants.js';
+import { ABS_COURSE, AREAS, EPS, GATE_TYPES, LOGBOOK, PREP, ROUTE_CLUSTERS } from './constants.js';
 import { isCourse, labelOf, shiftsOf } from './measures.js';
 import { clamp, num, uid } from './util.js';
 import { fmtDE, validDate } from './dates.js';
@@ -127,7 +127,7 @@ export function runPlan(st, ix, opt = {}) {
             if (!ds.length && hasModules(x)) return 'keines der benötigten Module findet statt';
             if (!ds.length || ds[0] < cursor) return 'liegt vor dem möglichen Beginn';
             if (freeSeats(x, seatUse.get(x.id) || 0) === 0) return 'ausgebucht';
-            for (const d of ds) { if (ix.abs[i][d]) return 'Abwesenheit'; if (o[d]) return 'Terminkollision'; }
+            for (const d of ds) { if (ix.abs[i][d] && ix.abs[i][d] !== ABS_COURSE) return 'Abwesenheit'; if (o[d]) return 'Terminkollision'; }
             for (const d of ds) { const k = assign(ix, i, d); if (k >= 0 && !fits(k, d, c, sum)) return 'Kapazität'; }
             return '';
           };

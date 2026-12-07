@@ -13,8 +13,9 @@ describe('öffentliche Schnittstelle', () => {
     expect(Object.keys(Core).sort()).toEqual(expect.arrayContaining(Object.keys(Old).sort()));
   });
   it('Konstanten sind identisch', () => {
-    for (const k of ['FORMAT', 'VERSION', 'EPS', 'AREAS', 'SHIFTS', 'TYPES', 'LOGBOOK', 'PREP', 'CLUSTERS', 'ROUTE_CLUSTERS', 'DEFAULT_ROUTES', 'ABS_TYPES', 'TARGETS', 'LEVELS', 'PATTERNS'])
+    for (const k of ['FORMAT', 'VERSION', 'EPS', 'AREAS', 'SHIFTS', 'TYPES', 'LOGBOOK', 'PREP', 'CLUSTERS', 'ROUTE_CLUSTERS', 'DEFAULT_ROUTES', 'TARGETS', 'LEVELS', 'PATTERNS'])
       expect(Core[k], k).toEqual(Old[k]);
+    expect(Core.ABS_TYPES).toEqual([...Old.ABS_TYPES, 'Lehrgang']);      // neu: im Lehrgang – nicht produktiv, kein Anteil an der Kapazität
     expect(Core.TEMPLATES).toMatchObject(Old.TEMPLATES);                 // neue Vorlagen (Lehrgangstermine) kommen hinzu
   });
   it('Vorgaben sind identisch', () => {

@@ -1,6 +1,8 @@
 import { TARGETS } from './constants.js';
 import { normDate } from './dates.js';
-import { nameKey } from './daymatrix.js';
+import { idCore, nameKey } from './daymatrix.js';
+
+export { idCore };
 import { addMeasure, courseTypesOf, measureOf } from './measures.js';
 import { buildIndex } from './indexing.js';
 import { joinCourse, moveCourse } from './courses.js';
@@ -32,11 +34,6 @@ function headerOf(rows) {
 /** Ist das die Teilnehmerübersicht? Dann hat mindestens ein Blatt die Spalten Project, Scheduled Begin und Scheduled End. */
 export const isCourseOverview = sheets => Array.isArray(sheets) && sheets.some(s => headerOf(s.rows || []));
 
-/** Ziffernkern einer Personalnummer: „123456A“, „U123456“ und „123456“ meinen dieselbe Person. */
-export function idCore(v) {
-  const m = /^U?(\d{5,7})[A-Z]?$/.exec(String(v ?? '').toUpperCase().replace(/[\s.-]/g, ''));
-  return m ? m[1] : '';
-}
 /** Vorschlag für Art und Zielmuster: TEC-Lehrgänge und der CAT-A-Kursrahmen gehören zu den Ausbildungswegen, alles andere bindet nur die Teilnehmer. */
 export function guessCourseKind(sheet, title, types) {
   const s = flat(sheet).trim(), t = flat(title), route = /^tec\b/.test(s) || /^cat\s*a\b/.test(s);

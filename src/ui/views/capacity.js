@@ -149,7 +149,7 @@ VIEWS.capacity = {
             <label class="f">Mentoren gleichzeitig${numIn('mentorLimit', st.mentorLimit, 'min="0" step="0.1" placeholder="offen"')}</label>
             <label class="f">TEC gleichzeitig${numIn('tecLimit', st.tecLimit, 'min="0" step="0.1" placeholder="offen"')}</label>
             <label class="f">Prüfer gleichzeitig${numIn('examinerLimit', st.examinerLimit, 'min="0" step="0.1" placeholder="offen"')}</label></div></div>
-        <div class="card"><h3>Krankenreserve je Monat (%)</h3><div class="sub">Erwartungswert, der von der verfügbaren Kapazität abgezogen wird – keine Prognose für Einzelpersonen</div>
+        <div class="card"><div class="row"><h3>Krankenreserve je Monat (%)</h3><span class="sp"></span><button class="btn sm" data-act="imp-sick" data-tip="Excel der K-Auswertung (Blatt „DAILY K-QUOTA“): Krankenquote je Monat als Vorschlag">Aus K-Auswertung übernehmen …</button></div><div class="sub">Erwartungswert, der von der verfügbaren Kapazität abgezogen wird – keine Prognose für Einzelpersonen</div>
           <div class="form" style="grid-template-columns:repeat(6,minmax(0,1fr));gap:8px">${st.sick.map((v, i) => html`<label class="f">${MON[i]}<input type="number" min="0" max="50" step="0.01" data-chg="sick" data-i="${i}" value="${v}" style="width:100%"></label>`)}</div></div>
       </div>
     </div>`;

@@ -1,5 +1,5 @@
 import * as Core from '../../core/index.js';
-import { csvDownload, nextFrame, pickFile, templateDownload } from '../files.js';
+import { TABLE_FILES, csvDownload, isExcel, nextFrame, pickFile, templateDownload } from '../files.js';
 import { $, esc, html, raw } from '../dom.js';
 import { isDesktop } from '../../platform/desktop.js';
 import { TSHORT, dayLabel, fmt, fmtS, nf, opts, pill, sgn, tcls, tname, typeOpts } from '../format.js';
@@ -489,17 +489,18 @@ function overviewDialog() {
       } } });
 }
 /** Ist die Excel-Datei die Teilnehmerübersicht? Dann öffnet sich deren Prüfung. */
-async function tryOverview(file) {
-  if (!/\.xlsx$/i.test(file.name)) return false;
-  const sheets = await Core.readXlsx(file);
+async function tryOverview(file, sheets = null) {
+  if (!isExcel(file)) return false;
+  sheets = sheets || await Core.readXlsx(file);
   if (!Core.isCourseOverview(sheets)) return false;
   OV = { file: file.name, res: Core.parseCourseOverview(S, sheets), prune: true };
   overviewDialog();
   return true;
 }
-ACT['crs-import'] = async () => {
-  const file = await pickFile('.csv,.txt,.xlsx'); if (!file) return;
-  if (await tryOverview(file)) return;
+ACT['crs-import'] = async () => { const file = await pickFile(TABLE_FILES); if (file) await openCourseFile(file); };
+/** Öffnet die Prüfung einer Lehrgangsdatei: die Teilnehmerübersicht oder eine eigene Liste. sheets: schon gelesene Blätter. */
+export async function openCourseFile(file, sheets = null) {
+  if (await tryOverview(file, sheets)) return;
   if (!S.people.length) return toast('Zuerst Stammdaten laden', 'crit');
   const { rows, note } = await readRows(file, r => r.some(c => ['start', 'end'].includes(Core.HEAD[Core.normHead(c)]))), { head, rows: objs } = Core.rowsToObjects(rows), chk = Core.checkCourses(S, objs, head);
   importPreview({ title: 'Lehrgangstermine prüfen', file: file.name, chk, facts: [['Format', note], ['Lehrgänge in der Datei', nf(chk.courses.length)], ['Teilnehmer in der Datei', nf(chk.participants)],
@@ -509,4 +510,4 @@ ACT['crs-import'] = async () => {
       ${chk.courses.length ? html`<div class="tblwrap" style="max-height:200px;margin-top:8px"><table class="tbl"><thead><tr><th>Lehrgang</th><th>Art</th><th>Zeitraum</th><th>Module</th><th class="n">Plätze</th><th class="n">Teilnehmer</th></tr></thead><tbody>${chk.courses.slice(0, 40).map(c => html`<tr><td>${c.title}${c.into ? html` <span class="muted xs">vorhanden</span>` : ''}</td><td>${c.type}${c.target ? ' · ' + c.target : ''}</td><td class="nowrap">${span(c)}</td><td class="small">${c.modules ? Core.moduleText(c.modules.filter(m => !m.na).map(m => m.no)) : '–'}${Object.keys(c.picks || {}).length ? html` <span class="muted">· ${Object.keys(c.picks).length} Teilbeleger</span>` : ''}</td><td class="n">${c.seats ?? '–'}</td><td class="n">${c.pks.length || '–'}</td></tr>`)}</tbody></table></div>` : ''}`,
     apply: () => { let info; commit('', () => { info = Core.applyCourses(S, chk); });
       toast(nf(info.added) + ' Lehrgänge ergänzt' + (info.updated ? ', ' + nf(info.updated) + ' vorhandene aktualisiert' : '') + (info.participants ? ' · ' + nf(info.participants) + ' Teilnehmer eingetragen' : '') + ' – offene Plätze können Sie jetzt besetzen'); } });
-};
+}

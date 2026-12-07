@@ -1,7 +1,7 @@
 import { DAY } from './constants.js';
 import { addDays, makeCalendar } from './dates.js';
 import { decodeRoster, encodeRoster, rosterCode } from './roster.js';
-import { MATRIX_TARGETS, defaultCodeMap } from './daymatrix.js';
+import { ABSENCE_TARGETS, MATRIX_TARGETS, defaultCodeMap } from './daymatrix.js';
 import { assignAliases, normPerson } from './people.js';
 import { typesOf } from './measures.js';
 import { setSymbols, symbolsOf } from './symbols.js';
@@ -13,7 +13,7 @@ import { setSymbols, symbolsOf } from './symbols.js';
 
 /** Was ein Symbol bedeuten kann: Dienst, dienstfrei, eine Abwesenheit – oder nichts davon ('' = nur anzeigen). */
 export const SYMBOL_TARGETS = MATRIX_TARGETS;
-const DUTY = new Set(['Früh', 'Spät', 'Nacht', 'Frei']), AWAY = new Set(['Urlaub', 'Krank', 'Sonstiges']);
+const DUTY = new Set(['Früh', 'Spät', 'Nacht', 'Frei']), AWAY = ABSENCE_TARGETS;      // „Lehrgang“ ist eine Abwesenheit: nicht produktiv, kein Anteil an der Kapazität
 export const isDutyTarget = t => DUTY.has(t);
 
 /** Gespeicherte Zuordnung bereinigen. */
@@ -26,12 +26,15 @@ export function normSymbolMap(x) {
 /**
  * Vorschlag, was die Symbole bedeuten. known = bereits gespeicherte Zuordnung (gewinnt). Vorgeschlagen wird nur, was sich
  * am Symbol ablesen lässt: „-“ ist frei, F/S/N mit Ziffer oder Kleinbuchstabe ist Früh/Spät/Nacht (F1, S41, Nv0, Fm),
- * dazu die üblichen Kürzel für Urlaub und Krank. Alles andere bleibt offen und wird vom Menschen zugeordnet.
+ * dazu die üblichen Kürzel für Urlaub, Krank und Lehrgang. Alles andere bleibt offen und wird vom Menschen zugeordnet.
+ * codes: gemerkte Kürzel des Urlaubsplans (settings.codes) – dasselbe Zeichen, dort als Abwesenheit zugeordnet, gilt als Vorschlag.
  */
-export function defaultSymbolMap(symbols, known = {}) {
+export function defaultSymbolMap(symbols, known = {}, codes = null) {
   const map = {};
   for (const s of symbols) {
     if (Object.prototype.hasOwnProperty.call(known, s) && SYMBOL_TARGETS.includes(known[s])) { map[s] = known[s]; continue; }
+    const c = codes ? codes[String(s).toUpperCase()] : '';
+    if (c && AWAY.has(c)) { map[s] = c; continue; }
     map[s] = s === '-' || s === '–' || s === '/' ? 'Frei'
       : /^F(\d{1,2}|[a-z]\d?)$/.test(s) ? 'Früh' : /^S(\d{1,2}|[a-z]\d?)$/.test(s) ? 'Spät' : /^N(\d{1,2}|[a-z]\d?)$/.test(s) ? 'Nacht'
         : defaultCodeMap([s], true)[s] || '';
@@ -60,14 +63,14 @@ function absencesOf(parsed, cells, map) {
 export function shiftPlanSummary(parsed, map, addPeople = true) {
   const cells = new Map(parsed.cells);
   if (addPeople) for (const p of parsed.newPeople || []) cells.set(p.pk, p.codes);
-  let duty = 0, free = 0, open = 0;
-  for (const codes of cells.values()) for (const c of codes) { if (!c) continue; const t = map[c] || ''; if (t === 'Frei') free++; else if (DUTY.has(t)) duty++; else if (!t) open++; }
+  let duty = 0, free = 0, open = 0, course = 0;
+  for (const codes of cells.values()) for (const c of codes) { if (!c) continue; const t = map[c] || ''; if (t === 'Frei') free++; else if (DUTY.has(t)) duty++; else if (t === 'Lehrgang') course++; else if (!t) open++; }
   const abs = absencesOf(parsed, cells, map);
-  return { persons: cells.size, duty, free, open, absences: abs.length, absenceDays: abs.reduce((s, r) => s + Math.round((Date.parse(r.end) - Date.parse(r.start)) / DAY) + 1, 0) };
+  return { persons: cells.size, duty, free, open, courseDays: course, absences: abs.length, absenceDays: abs.reduce((s, r) => s + Math.round((Date.parse(r.end) - Date.parse(r.start)) / DAY) + 1, 0) };
 }
 /**
  * Übernimmt den Schichtplan. Für die Personen der Tabelle gilt im Zeitraum der Tabelle danach genau, was in der Tabelle
- * steht: Dienste und dienstfreie Tage nach der Zuordnung, Abwesenheiten (Urlaub, Krank, Sonstiges) ersetzen die bisherigen.
+ * steht: Dienste und dienstfreie Tage nach der Zuordnung, Abwesenheiten (Urlaub, Krank, Lehrgang, Sonstiges) ersetzen die bisherigen.
  * Tage mit einem Symbol ohne Bedeutung bekommen keinen Dienst-Eintrag. Jedes Symbol wird gespeichert und so angezeigt.
  * opt.addPeople (Vorgabe: ja): Personen der Tabelle, die es im Projekt noch nicht gibt, werden mit Cluster „offen“ angelegt.
  * Liefert { people, persons, rosterDays, freeDays, absences, absenceDays, removed, symbolDays, dropped }.

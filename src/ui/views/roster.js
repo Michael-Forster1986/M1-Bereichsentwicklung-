@@ -1,5 +1,5 @@
 import * as Core from '../../core/index.js';
-import { pickFile } from '../files.js';
+import { TABLE_FILES, pickFile, readTables } from '../files.js';
 import { $, esc, html, raw } from '../dom.js';
 import { fmt, nf, opts } from '../format.js';
 import { HARD, IX, S, UI, collator, commit, pName, privacy, sortKey } from '../state.js';
@@ -15,10 +15,10 @@ import { isDesktop } from '../../platform/desktop.js';
  * bedeutet (Früh, Spät, Nacht, frei, abwesend) – diese Zuordnung legt der Mensch einmal fest.
  * ========================================================================== */
 const WD = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
-const TARGET_LABEL = { 'Früh': 'Dienst: Früh', 'Spät': 'Dienst: Spät', Nacht: 'Dienst: Nacht', Frei: 'Dienstfrei', Urlaub: 'Urlaub', Krank: 'Krank', Sonstiges: 'Sonstige Abwesenheit', '': 'ohne Bedeutung – nur anzeigen' };
-const TARGET_SHORT = { 'Früh': 'Früh', 'Spät': 'Spät', Nacht: 'Nacht', Frei: 'frei', Urlaub: 'Urlaub', Krank: 'krank', Sonstiges: 'abwesend', '': 'ohne Bedeutung' };
-const TARGET_CLS = { 'Früh': 'k-f', 'Spät': 'k-s', Nacht: 'k-n', Frei: 'k-free', Urlaub: 'k-away', Krank: 'k-away', Sonstiges: 'k-away', '': 'k-open' };
-const TARGET_ORDER = ['Früh', 'Spät', 'Nacht', 'Frei', 'Urlaub', 'Krank', 'Sonstiges', ''];
+const TARGET_LABEL = { 'Früh': 'Dienst: Früh', 'Spät': 'Dienst: Spät', Nacht: 'Dienst: Nacht', Frei: 'Dienstfrei', Urlaub: 'Urlaub', Krank: 'Krank', Lehrgang: 'Lehrgang – nicht produktiv', Sonstiges: 'Sonstige Abwesenheit', '': 'ohne Bedeutung – nur anzeigen' };
+const TARGET_SHORT = { 'Früh': 'Früh', 'Spät': 'Spät', Nacht: 'Nacht', Frei: 'frei', Urlaub: 'Urlaub', Krank: 'krank', Lehrgang: 'Lehrgang', Sonstiges: 'abwesend', '': 'ohne Bedeutung' };
+const TARGET_CLS = { 'Früh': 'k-f', 'Spät': 'k-s', Nacht: 'k-n', Frei: 'k-free', Urlaub: 'k-away', Krank: 'k-away', Lehrgang: 'k-course', Sonstiges: 'k-away', '': 'k-open' };
+const TARGET_ORDER = ['Früh', 'Spät', 'Nacht', 'Frei', 'Urlaub', 'Krank', 'Lehrgang', 'Sonstiges', ''];
 const symMap = () => S.settings.symbols || {};
 const targetOpts = v => opts(TARGET_ORDER.map(t => [t, TARGET_LABEL[t]]), v || '');
 const orgOf = p => (p.org || '').trim();
@@ -61,7 +61,7 @@ TIP.rosday = t => {
   const d = +t.dataset.d, i = IX.pi.get(p.pk), cal = IX.cal, s = Core.symbolsOf(S, p.pk, cal.n)[d], code = IX.ros[i][d], target = s ? symMap()[s] || '' : null;
   return html`<b>${pName(p)}</b><br>${WD[cal.dow[d]]}, ${fmt(cal.iso[d])}${IX.holiday[d] ? ' · Feiertag' : ''}<br>
     ${s ? html`Symbol im Schichtplan: <b>${s}</b> <span class="k">${TARGET_SHORT[target]}</span>` : code > 1 ? html`${Core.kArea(code - 2)} · ${Core.kShift(code - 2)} <span class="k">von Hand eingetragen</span>` : code === 1 ? 'dienstfrei (von Hand eingetragen)' : 'kein Eintrag'}
-    ${IX.abs[i][d] ? html`<br>Abwesend: ${Core.ABS_TYPES[IX.abs[i][d] - 1]}` : ''}`;
+    ${IX.abs[i][d] === Core.ABS_COURSE ? html`<br>Im Lehrgang – nicht produktiv, zählt nicht zur Kapazität` : IX.abs[i][d] ? html`<br>Abwesend: ${Core.ABS_TYPES[IX.abs[i][d] - 1]}` : ''}`;
 };
 /** Legende: jedes Symbol des Jahres mit seiner Bedeutung; offene Symbole fallen auf. */
 function legend() {
@@ -70,7 +70,7 @@ function legend() {
   const list = [...counts].sort((x, y) => TARGET_ORDER.indexOf(map[x[0]] || '') - TARGET_ORDER.indexOf(map[y[0]] || '') || y[1] - x[1]), open = list.filter(x => !map[x[0]]).length;
   return html`<div class="card" id="rsLegend" style="margin-top:14px"><div class="row"><h3 style="font-size:14.5px;font-weight:650">Symbole und ihre Bedeutung</h3><span class="sp"></span>
       <button class="btn ${open ? 'primary' : ''}" data-act="sym-map">Bedeutung festlegen</button></div>
-    <div class="sub" style="color:var(--ink-2);font-size:12.5px;margin:2px 0 10px">Die Symbole stehen so in der Ansicht, wie sie im Schichtplan stehen. Für die Planung zählt ihre Bedeutung: Dienste füllen den Dienstplan, Abwesenheiten mindern die Kapazität.${open ? html` <b style="color:var(--warn-ink)">${open} ${open === 1 ? 'Symbol hat' : 'Symbole haben'} noch keine Bedeutung</b> – diese Tage zählen ${S.settings.strict ? 'als dienstfrei' : 'mit dem Stammdienst der Person'}.` : ''}</div>
+    <div class="sub" style="color:var(--ink-2);font-size:12.5px;margin:2px 0 10px">Die Symbole stehen so in der Ansicht, wie sie im Schichtplan stehen. Für die Planung zählt ihre Bedeutung: Dienste füllen den Dienstplan, Abwesenheiten mindern die Kapazität – auch „Lehrgang“: wer im Lehrgang ist, ist nicht produktiv und zählt nicht zur freien Kapazität.${open ? html` <b style="color:var(--warn-ink)">${open} ${open === 1 ? 'Symbol hat' : 'Symbole haben'} noch keine Bedeutung</b> – diese Tage zählen ${S.settings.strict ? 'als dienstfrei' : 'mit dem Stammdienst der Person'}.` : ''}</div>
     <div class="rs-legend">${list.map(([s, n]) => html`<span class="rs-chip"><i class="${TARGET_CLS[map[s] || '']}">${s}</i><span>${TARGET_SHORT[map[s] || '']}</span><small>${nf(n)}</small></span>`)}</div></div>`;
 }
 
@@ -108,7 +108,7 @@ function spPick() {
 }
 function spSummary() {
   const m = spTable().m, s = Core.shiftPlanSummary(m, SP.map, SP.addPeople);
-  return nf(s.persons) + ' Personen · ' + nf(s.duty) + ' Diensttage · ' + nf(s.free) + ' dienstfreie Tage · ' + nf(s.absences) + ' Abwesenheiten mit ' + nf(s.absenceDays) + ' Tagen' + (s.open ? ' · ' + nf(s.open) + ' Tage mit Symbol ohne Bedeutung' : '');
+  return nf(s.persons) + ' Personen · ' + nf(s.duty) + ' Diensttage · ' + nf(s.free) + ' dienstfreie Tage · ' + nf(s.absences) + ' Abwesenheiten mit ' + nf(s.absenceDays) + ' Tagen' + (s.courseDays ? ' (davon ' + nf(s.courseDays) + (s.courseDays === 1 ? ' Tag' : ' Tage') + ' im Lehrgang – nicht produktiv)' : '') + (s.open ? ' · ' + nf(s.open) + ' Tage mit Symbol ohne Bedeutung' : '');
 }
 function spDialog() {
   const t = spTable(), m = t.m, bad = m.errors.length > 0, syms = [...m.symbols].sort((a, b) => b[1] - a[1]), known = symMap(), open = syms.filter(([s]) => !SP.map[s]).length;
@@ -130,11 +130,11 @@ function spDialog() {
         <td class="small muted">${Object.prototype.hasOwnProperty.call(known, s) ? 'gemerkt' : SP.map[s] ? 'Vorschlag' : 'bitte zuordnen'}</td></tr>`)}</tbody></table></div>
     <div class="note good" style="margin-top:10px">Ergebnis: <b id="spSum">${spSummary()}</b></div>
     ${m.warnings.length ? html`<div class="note warn">${m.warnings.slice(0, 8).map(w => html`<div>${w}</div>`)}</div>` : ''}
-    <p class="small ink2" style="margin-top:8px">Für die Personen der Tabelle gilt im Zeitraum ${fmt(m.range.start)} – ${fmt(m.range.end)} danach genau, was in der Tabelle steht; bisherige Dienste und Abwesenheiten dieser Tage werden ersetzt. Ein Symbol ohne Bedeutung wird angezeigt, zählt aber ${S.settings.strict ? 'als dienstfrei' : 'mit dem Stammdienst der Person'}. Es wird nichts übertragen – die Datei bleibt ${isDesktop ? 'auf diesem Rechner' : 'in diesem Browserfenster'}.</p>`}`,
+    <p class="small ink2" style="margin-top:8px">Für die Personen der Tabelle gilt im Zeitraum ${fmt(m.range.start)} – ${fmt(m.range.end)} danach genau, was in der Tabelle steht; bisherige Dienste und Abwesenheiten dieser Tage werden ersetzt. Ein Symbol ohne Bedeutung wird angezeigt, zählt aber ${S.settings.strict ? 'als dienstfrei' : 'mit dem Stammdienst der Person'}. „Lehrgang“ heißt: Die Person ist an diesen Tagen nicht produktiv und zählt nicht zur freien Kapazität. Es wird nichts übertragen – die Datei bleibt ${isDesktop ? 'auf diesem Rechner' : 'in diesem Browserfenster'}.</p>`}`,
     footer: html`<button class="btn" data-act="modal-close">Abbrechen</button><button class="btn primary" data-act="m:ok" ${bad ? raw('disabled') : ''}>Schichtplan übernehmen</button>`,
     handlers: {
-      sheet: el => { SP.idx = +el.value; SP.map = Core.defaultSymbolMap([...spTable().m.symbols.keys()], { ...symMap(), ...SP.map }); spDialog(); },
-      month: el => { SP.month = +el.value; spParse(); SP.map = Core.defaultSymbolMap([...spTable().m.symbols.keys()], { ...symMap(), ...SP.map }); spDialog(); },
+      sheet: el => { SP.idx = +el.value; SP.map = Core.defaultSymbolMap([...spTable().m.symbols.keys()], { ...symMap(), ...SP.map }, S.settings.codes); spDialog(); },
+      month: el => { SP.month = +el.value; spParse(); SP.map = Core.defaultSymbolMap([...spTable().m.symbols.keys()], { ...symMap(), ...SP.map }, S.settings.codes); spDialog(); },
       people: el => { SP.addPeople = el.checked; const out = $('#spSum'); if (out) out.textContent = spSummary(); },
       map: el => {
         SP.map[el.dataset.s] = el.value;
@@ -162,17 +162,16 @@ function spDialog() {
           left ? { label: 'Bedeutung festlegen', run: () => ACT['sym-map']() } : null);
       } } });
 }
-ACT['imp-shiftplan'] = async () => {
-  const file = await pickFile('.xlsx,.csv,.txt'); if (!file) return;
-  let tables;
-  if (/\.xlsx$/i.test(file.name)) tables = (await Core.readXlsx(file)).filter(x => x.rows.some(r => r.some(Boolean))).map(x => ({ name: x.name, rows: x.rows }));
-  else { if (file.size > 30e6) throw new Error('Datei zu groß (max. 30 MB)'); tables = [{ name: 'CSV', rows: Core.parseCSV(await file.text()) }]; }
+/** Öffnet die Prüfung eines Schichtplans. tables: schon gelesene Blätter der Datei (sonst wird sie hier gelesen). */
+export async function openShiftPlan(file, tables = null) {
+  tables = (tables || await readTables(file)).map(x => ({ name: x.name, rows: x.rows }));
   if (!tables.length) throw new Error('Die Datei enthält keine Daten');
   SP = { file: file.name, tables, idx: 0, month: 0, addPeople: true, map: {} };
   spParse(); spPick();
-  SP.map = Core.defaultSymbolMap([...spTable().m.symbols.keys()], symMap());
+  SP.map = Core.defaultSymbolMap([...spTable().m.symbols.keys()], symMap(), S.settings.codes);
   spDialog();
-};
+}
+ACT['imp-shiftplan'] = async () => { const file = await pickFile(TABLE_FILES); if (file) await openShiftPlan(file); };
 
 // ---------- Bedeutung der Symbole ändern ----------------------------------------------------
 ACT['sym-map'] = () => {
@@ -183,7 +182,7 @@ ACT['sym-map'] = () => {
     <div class="tblwrap" style="max-height:420px"><table class="tbl" id="smSyms"><thead><tr><th>Symbol</th><th class="n">Tage im Jahr</th><th>Bedeutung für die Planung</th></tr></thead><tbody>
       ${syms.map(([s, n]) => html`<tr class="${map[s] ? '' : 'rowwarn'}"><td><i class="rs-sym ${TARGET_CLS[map[s] || '']}">${s}</i></td><td class="n">${nf(n)}</td>
         <td><select data-chg="m:map" data-s="${s}" aria-label="Bedeutung von ${s}">${targetOpts(map[s])}</select></td></tr>`)}</tbody></table></div>
-    <p class="small muted" style="margin-top:8px">Dienst (Früh, Spät, Nacht) und „Dienstfrei“ füllen den Dienstplan. Urlaub, Krank und „Sonstige Abwesenheit“ werden als Abwesenheit geführt und mindern die Kapazität. „Ohne Bedeutung“ zeigt das Symbol nur an.</p>`,
+    <p class="small muted" style="margin-top:8px">Dienst (Früh, Spät, Nacht) und „Dienstfrei“ füllen den Dienstplan. Urlaub, Krank und „Sonstige Abwesenheit“ werden als Abwesenheit geführt und mindern die Kapazität. „Lehrgang“ heißt: Die Person ist an diesen Tagen im Lehrgang – sie ist nicht produktiv und zählt nicht zur freien Kapazität; ein eingetragener Lehrgangstermin an denselben Tagen ist dann kein Konflikt. „Ohne Bedeutung“ zeigt das Symbol nur an.</p>`,
     footer: html`<button class="btn" data-act="modal-close">Abbrechen</button><button class="btn primary" data-act="m:ok">Speichern</button>`,
     handlers: {
       map: el => { map[el.dataset.s] = el.value; const row = el.closest('tr'); row.classList.toggle('rowwarn', !el.value); row.querySelector('.rs-sym').className = 'rs-sym ' + TARGET_CLS[el.value]; },

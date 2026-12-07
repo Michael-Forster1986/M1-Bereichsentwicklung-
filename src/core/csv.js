@@ -28,11 +28,11 @@ alias('name', 'name', 'Mitarbeiter', 'Nachname, Vorname', 'Mitarbeitername');
 alias('lastname', 'lastname', 'Nachname', 'Familienname');
 alias('firstname', 'firstname', 'Vorname');
 alias('role', 'role', 'MF', 'Funktion', 'Mitarbeiterfunktion');
-alias('org', 'org', 'OrgEinheit', 'Organisationseinheit', 'Abteilung', 'Team', 'OE');
-alias('rights', 'rights', 'Berechtigung', 'Bestehende Berechtigung', 'Berechtigungen');
+alias('org', 'org', 'OrgEinheit', 'Organisationseinheit', 'Organisation', 'Abteilung', 'Team', 'OE');
+alias('rights', 'rights', 'Berechtigung', 'Bestehende Berechtigung', 'Berechtigungen', 'Höchste Berechtigung');
 alias('cluster', 'cluster');
 alias('locked', 'locked', 'gesperrt', 'Sperre');
-alias('area', 'area', 'Bereich');
+alias('area', 'area', 'Bereich', 'M-Bereich');
 alias('shift', 'shift', 'Dienst', 'Schicht');
 alias('start', 'start', 'Beginn', 'von', 'Individueller Start', 'Startdatum');
 alias('end', 'end', 'Ende', 'bis', 'Enddatum');
@@ -58,7 +58,7 @@ alias('mentor', 'mentor');
 alias('tec', 'tec');
 alias('examiner', 'examiner', 'Prüfer');
 alias('alias', 'alias', 'Pseudonym');
-for (const p of PATTERNS) alias(p, p);
+for (const p of PATTERNS) alias(p, p, p + ' Family', p + ' Familie');
 /** Zeilen (Arrays) → Objekte mit kanonischen Feldnamen. */
 export function rowsToObjects(rows) {
   if (!rows.length) throw new Error('Datei ist leer');
@@ -66,7 +66,8 @@ export function rowsToObjects(rows) {
   // Spalte „Person“ dient als Personalnummer, wenn keine eigene Nummernspalte existiert, sonst als Name
   const pi = head.findIndex(h => normHead(h) === 'person');
   if (pi >= 0) head[pi] = !head.includes('pk') ? 'pk' : !head.includes('name') ? 'name' : head[pi];
-  return { head, rows: rows.slice(1).map(r => Object.fromEntries(head.map((k, i) => [k, r[i] ?? '']))) };
+  // Führen zwei Spalten auf dasselbe Feld (Personalnummer und U-Nummer), zählt die erste, die in der Zeile gefüllt ist
+  return { head, rows: rows.slice(1).map(r => { const o = {}; head.forEach((k, i) => { const v = r[i] ?? ''; if (!(k in o) || (o[k] === '' && v !== '')) o[k] = v; }); return o; }) };
 }
 export function toCSV(header, rows) {
   const q = v => { const s = String(v ?? ''); return /[";\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };

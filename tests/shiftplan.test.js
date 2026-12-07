@@ -67,7 +67,8 @@ describe('Schichtplan lesen', () => {
   it('unterscheidet Symbole nach ihrer Schreibweise und schlägt nur vor, was sich ablesen lässt', () => {
     const map = Core.defaultSymbolMap(['-', 'F1', 'F0', 'Fm', 'S1', 'S41', 'Sv0', 'Sm', 'N2', 'Nv0', 'FU', 'FR', 'FaT', 'NU', 'Up', 'H', 'M1', 'LC*', 'A*', 'U', 'K']);
     expect(map).toMatchObject({ '-': 'Frei', F1: 'Früh', F0: 'Früh', Fm: 'Früh', S1: 'Spät', S41: 'Spät', Sv0: 'Spät', Sm: 'Spät', N2: 'Nacht', Nv0: 'Nacht', U: 'Urlaub', K: 'Krank' });
-    for (const s of ['FU', 'FR', 'FaT', 'NU', 'Up', 'H', 'M1', 'LC*', 'A*']) expect(map[s]).toBe('');
+    for (const s of ['FU', 'FR', 'FaT', 'NU', 'Up', 'H', 'M1', 'A*', 'L*', 'C']) expect(map[s] || '').toBe('');
+    expect(map['LC*']).toBe('Lehrgang');                 // übliches Kürzel für den Lehrgang: nicht produktiv
     // eine gemerkte Zuordnung gewinnt
     expect(Core.defaultSymbolMap(['Up', 'F1'], { Up: 'Urlaub', F1: 'Spät' })).toEqual({ Up: 'Urlaub', F1: 'Spät' });
     const m = read(empty(), sheet(1, (i, dom) => dom % 2 ? 'Up' : 'UP'));
@@ -80,7 +81,7 @@ describe('Schichtplan übernehmen', () => {
   it('legt fehlende Personen an, füllt den Dienstplan, führt Abwesenheiten und merkt sich Symbole und Zuordnung', () => {
     const st = empty(), m = read(st, sheet(1, basic));
     expect(Core.openSymbols(m, MAP)).toEqual(['LC*']);
-    expect(Core.shiftPlanSummary(m, MAP)).toEqual({ persons: 4, duty: 78, free: 40, open: 1, absences: 1, absenceDays: 5 });
+    expect(Core.shiftPlanSummary(m, MAP)).toEqual({ persons: 4, duty: 78, free: 40, open: 1, courseDays: 0, absences: 1, absenceDays: 5 });
     const info = Core.applyShiftPlan(st, m, MAP);
     expect(info).toMatchObject({ people: 4, persons: 4, rosterDays: 78, freeDays: 40, absences: 1, absenceDays: 5, symbolDays: 124, dropped: 0 });
     expect(st.people.map(p => [p.pk, p.name, p.org, p.rights, p.cluster])).toEqual(PEOPLE.map(p => [p[3], p[1] + ', ' + p[2], p[0], p[4], 'offen']));

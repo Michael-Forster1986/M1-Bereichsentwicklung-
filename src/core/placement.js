@@ -1,4 +1,4 @@
-import { AREAS, EPS, PREP } from './constants.js';
+import { ABS_COURSE, AREAS, EPS, PREP } from './constants.js';
 import { isCourse, shiftIssue, shiftOk } from './measures.js';
 import { num } from './util.js';
 import { cfgOf, creditOf } from './people.js';
@@ -38,10 +38,11 @@ export function checkPlacement(st, ix, o) {
     const why = [], k = assign(ix, i, d), r = { d, state: 'ok', why, k };
     const bad = w => { why.push(w); r.state = 'crit'; }, soft = w => { why.push(w); if (r.state === 'ok') r.state = 'warn'; };
     const out = w => { if (course) bad(w); else r.skip = w; };              // außerhalb von Lehrgängen kommt so ein Tag gar nicht in Frage
-    if (ix.abs[i][d]) out('Abwesenheit');
+    const inCourse = ix.abs[i][d] === ABS_COURSE;                          // Abwesenheit „Lehrgang“
+    if (ix.abs[i][d] && !(course && inCourse)) out('Abwesenheit');
     if (o.type !== PREP && ix.evByDay[d].some(e => e.pk === o.pk && e.type !== PREP && e.id !== o.moveId)) out('Terminkollision');
     if (k < 0) {
-      if (course) { why.push('laut Dienstplan frei – Dienstplananpassung'); if (r.state === 'ok') r.state = 'note'; }
+      if (course) { why.push(inCourse ? 'an diesen Tagen bereits als „im Lehrgang“ geführt' : 'laut Dienstplan frei – Dienstplananpassung'); if (r.state === 'ok') r.state = 'note'; }
       else r.skip = 'Kein Dienst / Frei';
       return r;
     }

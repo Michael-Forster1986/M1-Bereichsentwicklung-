@@ -24,8 +24,8 @@ describe('Urlaubsplan als Tabelle je Tag', () => {
     expect(m.dates).toHaveLength(8); expect(m.range).toEqual({ start: '2027-03-01', end: '2027-03-08' });
     expect([...m.cells.keys()]).toEqual(['1001', '1002']);                         // Name in anderer Schreibweise erkannt
     expect(Object.fromEntries(m.codes)).toEqual({ U: 4, K: 1, F: 1, S: 1, ZA: 2 });
-    expect(m.unknown).toHaveLength(2);
-    expect(m.warnings.join(' ')).toMatch(/2 Zeilen ohne bekannte Person/);
+    expect(m.unknown).toHaveLength(1);                                             // die Zählzeile „Summe“ ist keine Person
+    expect(m.warnings.join(' ')).toMatch(/1 Zeilen ohne bekannte Person/);
     expect(m.warnings.join(' ')).toMatch(/1 Personen des Projekts stehen nicht in der Tabelle/);
   });
   it('liest Tageszahlen unter Monatsnamen (auch über den Monatswechsel)', () => {

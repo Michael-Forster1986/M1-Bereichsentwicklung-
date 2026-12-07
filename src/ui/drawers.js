@@ -50,7 +50,7 @@ TIP.pday = t => {
   const d = +t.dataset.d, i = IX.pi.get(sp.pk), k = Core.assign(IX, i, d), code = IX.ros[i][d], evs = IX.evByDay[d].filter(e => e.pk === sp.pk);
   const sy = Core.symbolsOf(S, sp.pk, IX.n)[d];
   return html`<b>${dayLabel(d)}</b> <span class="k">${dayFlags(d)}</span><br>${sy ? html`Symbol im Schichtplan: <b>${sy}</b><br>` : ''}${k >= 0 ? Core.kArea(k) + ' · ' + Core.kShift(k) + (code < 2 ? ' (Szenariozuordnung)' : '') : code === 1 ? 'Frei' : 'Kein Dienst eingetragen'}
-    ${IX.abs[i][d] ? html`<br>Abwesend: ${Core.ABS_TYPES[IX.abs[i][d] - 1]}` : ''}${evs.map(e => html`<br><span class="key ${tcls(e.type)}"></span>${e.title || tname(e.type)} <span class="k">${originOf(e)}</span>`)}`;
+    ${IX.abs[i][d] === Core.ABS_COURSE ? html`<br>Im Lehrgang – nicht produktiv` : IX.abs[i][d] ? html`<br>Abwesend: ${Core.ABS_TYPES[IX.abs[i][d] - 1]}` : ''}${evs.map(e => html`<br><span class="key ${tcls(e.type)}"></span>${e.title || tname(e.type)} <span class="k">${originOf(e)}</span>`)}`;
 };
 function drawerPerson(p) {
   const pr = PROG.get(p.pk), evs = (IX.evByPerson.get(p.pk) || []).slice().sort((a, b) => a.start < b.start ? -1 : 1), rep = S.report.find(r => r.pk === p.pk);
